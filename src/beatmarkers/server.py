@@ -17,6 +17,7 @@ IDLE_EXIT_SEC = 25
 MAX_UPLOAD = None
 SERVE_MAX_UPLOAD = 64 * 1024 * 1024
 KEEP_SEC = 24 * 3600
+ANALYSIS_SLOTS = threading.BoundedSemaphore(2)
 
 
 def uploads_dir():
@@ -47,8 +48,9 @@ def number(cfg, key, default):
 def analyze_cfg(cfg):
     wanted = cfg.get("layers") or []
     layers = [name for name in analyzer.available_layers() if name in wanted]
-    return analyzer.run(str(audio_path(cfg.get("id"))), layers, number(cfg, "bpm", 0.0) or None,
-                        number(cfg, "tightness", 100.0), number(cfg, "sensitivity", 0.5))
+    with ANALYSIS_SLOTS:
+        return analyzer.run(str(audio_path(cfg.get("id"))), layers, number(cfg, "bpm", 0.0) or None,
+                            number(cfg, "tightness", 100.0), number(cfg, "sensitivity", 0.5))
 
 
 class Handler(BaseHTTPRequestHandler):
