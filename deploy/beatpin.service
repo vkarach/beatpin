@@ -1,0 +1,15 @@
+[Unit]
+Description=Beatpin beat marker tool (loopback only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/beatpin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/projects/beatpin/.venv/bin/python -m beatmarkers.server --serve --port 8795
+Nice=10
+MemoryMax=2G
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
