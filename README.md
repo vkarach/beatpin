@@ -6,7 +6,7 @@ Detects beats in an audio file and writes a marker EDL that DaVinci Resolve impo
 
     ./install.ps1
 
-Needs `uv` and `ffmpeg` on PATH. Creates a venv (librosa) and a Start menu shortcut "Beat Markers". The shortcut starts a local server on 127.0.0.1 and opens the page in your browser; the server exits a few seconds after the tab is closed.
+Needs `uv` and `ffmpeg` on PATH. Creates a venv (librosa) and a Start menu shortcut "Downbeat". The shortcut starts a local server on 127.0.0.1 and opens the page in your browser; the server exits a few seconds after the tab is closed.
 
 ## Use
 

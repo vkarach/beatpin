@@ -46,7 +46,7 @@ def post(url, data, ctype="application/json"):
 
 
 def test_static_and_defaults(base):
-    assert b"Beat Markers" in urllib.request.urlopen(base + "/").read()
+    assert b"Downbeat" in urllib.request.urlopen(base + "/").read()
     assert b"function" in urllib.request.urlopen(base + "/app.js").read()
     d = json.loads(urllib.request.urlopen(base + "/api/defaults").read())
     assert "Blue" in d["colors"] and d["defaults"]["every"] == 1

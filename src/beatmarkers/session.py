@@ -110,4 +110,4 @@ def compute(cfg, analyze_fn):
 def edl_text(result, cfg, fps):
     cfg = clean(cfg)
     markers = [(f, cfg["color"], cfg["name"].replace("{n}", str(n))) for n, f in enumerate(result.add, 1)]
-    return edl.format_markers("Beat Markers", markers, fps)
+    return edl.format_markers("Downbeat", markers, fps)
