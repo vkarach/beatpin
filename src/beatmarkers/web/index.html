@@ -3,34 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Beat Markers</title>
+<title>Downbeat</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <div class="drop" id="drop" hidden>Drop an audio or video file</div>
 <main>
   <header>
-    <h1>Beat Markers</h1>
+    <h1>Downbeat</h1>
     <div class="file">
       <label class="btn" for="audioFile">Open audio</label>
       <input type="file" id="audioFile" accept="audio/*,video/*" hidden>
-      <span id="fileName" class="muted">or drop a file anywhere</span>
+      <span id="fileName" class="muted"></span>
+      <button class="x" id="clearFile" type="button" aria-label="Close file" title="Close file" hidden>&times;</button>
     </div>
-    <div class="grow"></div>
     <label class="field">Frame rate
       <select data-key="fps" id="fps"></select>
     </label>
-    <label class="field">Song 0:00 sits at timeline
-      <input data-key="place_tc" type="text" size="11" spellcheck="false" placeholder="01:00:00:00">
+    <label class="field">Song 0:00 at timeline
+      <input data-key="place_tc" type="text" spellcheck="false" placeholder="01:00:00:00">
     </label>
   </header>
 
-  <section class="wave">
+  <section class="card wave">
     <canvas id="wave" aria-label="Waveform. Drag to select a range."></canvas>
     <div class="bar">
       <button class="btn" id="play" type="button">Play</button>
       <label class="check"><input type="checkbox" id="tick" checked> Click on markers</label>
-      <span class="muted" id="clock">0:00.00</span>
+      <span class="muted clock" id="clock">0:00.00</span>
       <div class="grow"></div>
       <button class="btn small" id="zoomOut" type="button" aria-label="Zoom out">-</button>
       <button class="btn small" id="zoomIn" type="button" aria-label="Zoom in">+</button>
@@ -39,45 +39,47 @@
     <p class="hint">Drag to select a range. Wheel zooms, right-drag pans, double-click clears.</p>
   </section>
 
-  <section class="row">
-    <label class="field">Range from
-      <input data-key="range_from" type="text" size="9" spellcheck="false" placeholder="start">
-    </label>
-    <label class="field">to
-      <input data-key="range_to" type="text" size="9" spellcheck="false" placeholder="end">
-    </label>
-    <button class="btn" id="clearSel" type="button">Whole song</button>
-    <span class="muted">song time (m:ss) or Resolve timecode (01:02:37:00)</span>
+  <section class="card">
+    <h2>Range</h2>
+    <div class="fields">
+      <label class="field">From
+        <input data-key="range_from" type="text" spellcheck="false" placeholder="whole song">
+      </label>
+      <label class="field">To
+        <input data-key="range_to" type="text" spellcheck="false" placeholder="whole song">
+      </label>
+      <button class="btn" id="clearSel" type="button">Whole song</button>
+    </div>
+    <p class="hint">Use song time (2:37) or a Resolve timecode (01:02:37:00).</p>
   </section>
 
-  <section class="row">
-    <label class="field">Marker on every
-      <input data-key="every" type="number" min="1" step="1" class="num">
-    </label>
-    <span>beat</span>
-    <label class="field">split each into
-      <input data-key="subdivide" type="number" min="1" step="1" class="num">
-    </label>
-    <label class="field">Shift (frames)
-      <input data-key="offset_frames" type="number" step="1" class="num">
-    </label>
-    <label class="field">Detect
-      <select data-key="mode"><option>beats</option><option>onsets</option></select>
-    </label>
-  </section>
-
-  <section class="row">
-    <label class="field">Color
-      <select data-key="color" id="color"></select>
-    </label>
-    <label class="field grow">Name ({n} = number)
-      <input data-key="name" type="text" spellcheck="false">
-    </label>
+  <section class="card">
+    <h2>Markers</h2>
+    <div class="fields">
+      <label class="field">Every N beats
+        <input data-key="every" type="number" min="1" step="1">
+      </label>
+      <label class="field">Split each into
+        <input data-key="subdivide" type="number" min="1" step="1">
+      </label>
+      <label class="field">Shift (frames)
+        <input data-key="offset_frames" type="number" step="1">
+      </label>
+      <label class="field">Detect
+        <select data-key="mode"><option>beats</option><option>onsets</option></select>
+      </label>
+      <label class="field">Color
+        <select data-key="color" id="color"></select>
+      </label>
+      <label class="field wide">Name ({n} = number)
+        <input data-key="name" type="text" spellcheck="false">
+      </label>
+    </div>
   </section>
 
   <details>
     <summary>Advanced</summary>
-    <div class="row">
+    <div class="fields">
       <label class="field">Phase
         <input data-key="phase" type="number" min="0" step="1" class="num">
       </label>
@@ -88,7 +90,7 @@
         <input data-key="max_markers" type="number" min="0" step="1" class="num">
       </label>
     </div>
-    <div class="row">
+    <div class="fields">
       <label class="field">BPM hint (0 = auto)
         <input data-key="bpm" type="number" min="0" step="0.1" class="num">
       </label>
@@ -99,12 +101,12 @@
         <input data-key="sensitivity" type="number" min="0" max="1" step="0.05" class="num">
       </label>
     </div>
-    <div class="row">
+    <div class="fields">
       <label class="check"><input data-key="skip_existing" type="checkbox"> Skip frames that already have a marker, within</label>
       <input data-key="tolerance_frames" type="number" min="0" step="1" class="num" aria-label="Tolerance in frames">
       <span>frames</span>
     </div>
-    <div class="row">
+    <div class="fields">
       <label class="field">Existing markers (EDL exported from Resolve)
         <input type="file" id="existingFile" accept=".edl,text/plain">
       </label>

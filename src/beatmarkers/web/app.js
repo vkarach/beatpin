@@ -107,6 +107,7 @@ async function loadFile(file) {
   setStatus("Uploading " + file.name + "...", "busy");
   state.name = file.name;
   $("#fileName").textContent = file.name;
+  $("#clearFile").hidden = false;
   URL.revokeObjectURL(audio.src);
   audio.src = URL.createObjectURL(file);
   state.data = null;
@@ -127,6 +128,22 @@ async function loadFile(file) {
   } catch (e) {
     setStatus(e.message, "error");
   }
+}
+
+function closeFile() {
+  stop();
+  audio.removeAttribute("src");
+  audio.load();
+  Object.assign(state, { id: null, name: "", data: null, summary: null, sel: null, playhead: 0, view: [0, 1] });
+  $("[data-key=range_from]").value = "";
+  $("[data-key=range_to]").value = "";
+  $("#fileName").textContent = "";
+  $("#clearFile").hidden = true;
+  $("#generate").disabled = true;
+  $("#audioFile").value = "";
+  setStatus("Open an audio file to start");
+  draw();
+  save();
 }
 
 async function generate() {
@@ -378,6 +395,7 @@ document.addEventListener("keydown", (e) => {
 
 $("#audioFile").addEventListener("change", (e) => loadFile(e.target.files[0]));
 $("#generate").addEventListener("click", generate);
+$("#clearFile").addEventListener("click", closeFile);
 $("#existingFile").addEventListener("change", async (e) => {
   const f = e.target.files[0];
   state.existing = f ? await f.text() : "";
@@ -423,14 +441,18 @@ for (const el of inputs) {
 new ResizeObserver(draw).observe(canvas);
 addEventListener("pagehide", () => stop());
 
-async function init() {
-  const css = getComputedStyle(document.documentElement);
+function readColors() {
+  const v = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   colors = {
-    raised: css.getPropertyValue("--raised").trim(), light: css.getPropertyValue("--accent-light").trim(),
-    wave: css.getPropertyValue("--wave").trim(), sub: css.getPropertyValue("--sub").trim(),
-    accent: css.getPropertyValue("--accent").trim(), deep: css.getPropertyValue("--accent-deep").trim(),
-    text: css.getPropertyValue("--text").trim(),
+    raised: "color-mix(in srgb, " + v("--accent") + " 16%, " + v("--surface") + ")",
+    light: v("--accent"), wave: v("--wave"), sub: v("--ink-muted"),
+    accent: v("--accent"), deep: v("--ink"), text: v("--ink"),
   };
+}
+
+async function init() {
+  readColors();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); draw(); });
   const meta = await (await fetch("/api/defaults")).json();
   for (const f of meta.fps) $("#fps").add(new Option(f, f));
   for (const c of meta.colors) $("#color").add(new Option(c, c));
@@ -450,6 +472,7 @@ async function init() {
     state.playhead = f.playhead || 0;
     if (f.view && f.view[1] > f.view[0]) state.view = f.view; else state.resetView = true;
     $("#fileName").textContent = f.name;
+    $("#clearFile").hidden = false;
     audio.src = "/api/audio?id=" + f.id;
     analyze();
   }
