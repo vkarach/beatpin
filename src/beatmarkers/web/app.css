@@ -109,6 +109,12 @@ h1, .file { align-self: baseline; }
 .field { display: grid; gap: 0.35rem; color: var(--ink-muted); font-size: 0.85rem; }
 .field > input, .field > select { width: 8rem; height: 2.75rem; }
 .field.name > input { width: 14rem; }
+.layers { display: grid; gap: 0.6rem; }
+.layer { display: grid; grid-template-columns: 7.5rem 0.9rem 8rem minmax(10rem, 14rem); gap: 0.75rem; align-items: center; }
+.layer .sw { width: 0.9rem; height: 0.9rem; border-radius: 50%; background: var(--sw, var(--border)); transition: opacity 0.15s; }
+.layer:not(:has(input[type=checkbox]:checked)) :is(.sw, select, input[type=text]) { opacity: 0.45; }
+.layer select, .layer input[type=text] { height: 2.5rem; padding: 0 0.6rem; }
+.hint { margin: 0.6rem 0 0; font-size: 0.85rem; }
 input.tol { width: 4.5rem; padding: 0.3rem 0.5rem; }
 .name-out { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
 input[type=number] { appearance: textfield; }
@@ -177,7 +183,7 @@ input[type="file"]::file-selector-button:hover { border-color: var(--ink-muted);
   cursor: pointer;
 }
 .x:hover { color: var(--ink); background: var(--wash); }
-.x[hidden] { display: none; }
+.x[hidden], .layer[hidden] { display: none; }
 
 .wave canvas {
   display: block;

@@ -1,9 +1,6 @@
 import hashlib
 import json
-import mimetypes
 import os
-import re
-import shutil
 import sys
 import threading
 import time
@@ -13,12 +10,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import analyze as analyzer
-from . import edl, session
 
 WEB = Path(__file__).parent / "web"
 PORT = 8765
 IDLE_EXIT_SEC = 25
-WAV_LOCK = threading.Lock()
+MAX_UPLOAD = None
+SERVE_MAX_UPLOAD = 64 * 1024 * 1024
+KEEP_SEC = 24 * 3600
 
 
 def uploads_dir():
@@ -30,17 +28,27 @@ def uploads_dir():
 def audio_path(file_id):
     if not file_id or not file_id.isalnum():
         raise ValueError("no audio loaded")
-    matches = list(uploads_dir().glob(file_id + ".*"))
-    if not matches:
+    f = uploads_dir() / (file_id + ".pcm")
+    if not f.exists():
         raise ValueError("audio not found, open the file again")
-    return matches[0]
+    return f
+
+
+def number(cfg, key, default):
+    raw = cfg.get(key)
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError("%s must be a number" % key)
 
 
 def analyze_cfg(cfg):
-    c = session.clean(cfg)
-    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    return analyzer.run(str(audio_path(cfg.get("id"))), c["mode"], c["bpm"] or None, c["tightness"],
-                        c["sensitivity"], ffmpeg)
+    wanted = cfg.get("layers") or []
+    layers = [name for name in analyzer.available_layers() if name in wanted]
+    return analyzer.run(str(audio_path(cfg.get("id"))), layers, number(cfg, "bpm", 0.0) or None,
+                        number(cfg, "tightness", 100.0), number(cfg, "sensitivity", 0.5))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -67,99 +75,58 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/api/defaults":
-            return self.send_json({"defaults": session.DEFAULTS, "colors": session.COLORS, "fps": list(edl.FPS_PRESETS)})
-        if path == "/api/audio":
-            try:
-                src = audio_path(parse_qs(urlparse(self.path).query).get("id", [""])[0])
-                with WAV_LOCK:
-                    wav = analyzer.playback_wav(src, shutil.which("ffmpeg") or "ffmpeg")
-                return self.send_audio(wav)
-            except ValueError as e:
-                return self.send_json({"error": str(e)}, 404)
-            except RuntimeError as e:
-                return self.send_json({"error": str(e)}, 500)
+        if path == "/api/info":
+            return self.send_json({"layers": analyzer.available_layers()})
         name = "index.html" if path == "/" else path.lstrip("/")
         f = (WEB / name).resolve()
         if WEB.resolve() not in f.parents and f != WEB.resolve() or not f.is_file():
             return self.send(404, b"not found", "text/plain")
-        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
+        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}.get(f.suffix, "application/octet-stream")
         self.send(200, f.read_bytes(), ctype)
-
-    def send_audio(self, f):
-        size = f.stat().st_size
-        start, end, code = 0, size - 1, 200
-        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
-        if m and (m.group(1) or m.group(2)):
-            if m.group(1):
-                start = int(m.group(1))
-                end = int(m.group(2)) if m.group(2) else size - 1
-            else:
-                start = max(0, size - int(m.group(2)))
-            end = min(end, size - 1)
-            code = 206
-        self.send_response(code)
-        self.send_header("Content-Type", mimetypes.guess_type(f.name)[0] or "application/octet-stream")
-        self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(end - start + 1))
-        if code == 206:
-            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
-        self.end_headers()
-        with open(f, "rb") as fh:
-            fh.seek(start)
-            left = end - start + 1
-            while left:
-                chunk = fh.read(min(1 << 20, left))
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-                left -= len(chunk)
 
     def do_POST(self):
         url = urlparse(self.path)
+        query = parse_qs(url.query)
         try:
             if url.path == "/api/ping":
                 Handler.last_ping[0] = time.time()
                 return self.send_json({"ok": True})
             if url.path == "/api/upload":
-                return self.send_json({"id": self.upload(parse_qs(url.query).get("name", ["audio"])[0])})
-            cfg = self.body_json()
+                return self.send_json({"id": self.receive(None, ".pcm")})
+            if url.path == "/api/source":
+                audio_path(query.get("id", [""])[0])
+                ext = os.path.splitext(query.get("name", [""])[0])[1].lower()
+                ext = ext if ext.isascii() and ext[1:].isalnum() and ext != ".pcm" else ".bin"
+                return self.send_json({"id": self.receive(query["id"][0], ext)})
             if url.path == "/api/analyze":
-                return self.send_json(analyze_cfg(cfg))
-            if url.path == "/api/plan":
-                summary, _ = session.plan(cfg, analyze_cfg(cfg))
-                return self.send_json(summary)
-            if url.path == "/api/edl":
-                summary, result = session.plan(cfg, analyze_cfg(cfg))
-                if not result.add:
-                    raise ValueError("no markers to write in this range")
-                return self.send_json({"text": session.edl_text(result, cfg, summary["fps"]), "count": summary["add"]})
+                return self.send_json(analyze_cfg(self.body_json()))
             self.send_json({"error": "unknown endpoint"}, 404)
         except (ValueError, RuntimeError) as e:
             self.send_json({"error": str(e)}, 400)
         except Exception as e:
             self.send_json({"error": "%s: %s" % (type(e).__name__, e)}, 500)
 
-    def upload(self, name):
+    def receive(self, file_id, ext):
         n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0:
-            raise ValueError("empty file")
-        ext = os.path.splitext(name)[1].lower()
-        ext = ext if ext.isascii() and ext[1:].isalnum() else ".bin"
+        if n <= 0 or MAX_UPLOAD and n > MAX_UPLOAD:
+            self.close_connection = True
+            raise ValueError("empty file" if n <= 0 else "file is too large (max %d MB)" % (MAX_UPLOAD >> 20))
         h, tmp = hashlib.sha1(), uploads_dir() / ("tmp%d%s" % (threading.get_ident(), ext))
         left = n
         with open(tmp, "wb") as f:
             while left:
                 chunk = self.rfile.read(min(1 << 20, left))
                 if not chunk:
+                    tmp.unlink(missing_ok=True)
                     raise ValueError("upload interrupted")
                 h.update(chunk)
                 f.write(chunk)
                 left -= len(chunk)
-        file_id = h.hexdigest()
+        file_id = file_id or h.hexdigest()
         dest = uploads_dir() / (file_id + ext)
         if dest.exists():
             tmp.unlink()
+            os.utime(dest)
         else:
             tmp.replace(dest)
         return file_id
@@ -174,7 +141,34 @@ def watchdog(server):
             return
 
 
+def sweep(now=None):
+    now = now or time.time()
+    root = analyzer.cache_dir().parent
+    for sub in ("uploads", "cache"):
+        for f in (root / sub).rglob("*"):
+            if f.is_file() and now - f.stat().st_mtime > KEEP_SEC:
+                f.unlink(missing_ok=True)
+
+
+def janitor():
+    while True:
+        try:
+            sweep()
+        except OSError:
+            pass
+        time.sleep(3600)
+
+
 def main(argv=None):
+    argv = argv or []
+    if "--serve" in argv:
+        global MAX_UPLOAD
+        MAX_UPLOAD = SERVE_MAX_UPLOAD
+        port = int(argv[argv.index("--port") + 1]) if "--port" in argv else PORT
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        threading.Thread(target=janitor, daemon=True).start()
+        server.serve_forever()
+        return 0
     port = PORT
     while True:
         try:
@@ -185,7 +179,7 @@ def main(argv=None):
             if port > PORT + 20:
                 return 1
     threading.Thread(target=watchdog, args=(server,), daemon=True).start()
-    if "--no-browser" not in (argv or []):
+    if "--no-browser" not in argv:
         webbrowser.open("http://127.0.0.1:%d/" % port)
     server.serve_forever()
     return 0

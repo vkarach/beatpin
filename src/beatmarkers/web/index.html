@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Downbeat</title>
+<title>Beatpin</title>
 <script>try{var t=localStorage.getItem("bm.theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <div class="drop" id="drop" hidden>Drop an audio or video file</div>
 <main>
   <header>
-    <h1 id="logo">Downbeat</h1>
+    <h1 id="logo">Beatpin</h1>
     <div class="file">
       <span id="fileName" class="muted">No track</span>
       <button class="x" id="clearFile" type="button" aria-label="Close file" data-tip="Close file" hidden>&times;</button>
@@ -80,25 +81,47 @@
   </section>
 
   <section class="card">
-    <h2>Markers</h2>
+    <h2>Layers</h2>
+    <div class="layers">
+      <div class="layer" data-layer="beats">
+        <label class="check"><input data-key="use_beats" type="checkbox"> Beats</label>
+        <i class="sw" aria-hidden="true"></i>
+        <select data-key="color_beats" class="colorsel" aria-label="Beats color"></select>
+        <input data-key="name_beats" type="text" spellcheck="false" aria-label="Beats marker name">
+      </div>
+      <div class="layer" data-layer="offbeats">
+        <label class="check" data-tip="Hits between the beats"><input data-key="use_offbeats" type="checkbox"> Offbeats</label>
+        <i class="sw" aria-hidden="true"></i>
+        <select data-key="color_offbeats" class="colorsel" aria-label="Offbeats color"></select>
+        <input data-key="name_offbeats" type="text" spellcheck="false" aria-label="Offbeats marker name">
+      </div>
+      <div class="layer" data-layer="bass">
+        <label class="check" data-tip="Bass notes (needs the bass extra)"><input data-key="use_bass" type="checkbox"> Bass</label>
+        <i class="sw" aria-hidden="true"></i>
+        <select data-key="color_bass" class="colorsel" aria-label="Bass color"></select>
+        <input data-key="name_bass" type="text" spellcheck="false" aria-label="Bass marker name">
+      </div>
+      <div class="layer" data-layer="onsets">
+        <label class="check" data-tip="Every sound onset"><input data-key="use_onsets" type="checkbox"> Onsets</label>
+        <i class="sw" aria-hidden="true"></i>
+        <select data-key="color_onsets" class="colorsel" aria-label="Onsets color"></select>
+        <input data-key="name_onsets" type="text" spellcheck="false" aria-label="Onsets marker name">
+      </div>
+    </div>
+    <p class="muted hint">{n} in a name = marker number within its layer</p>
+  </section>
+
+  <section class="card">
+    <h2>Beat grid</h2>
     <div class="fields">
       <label class="field">Every N beats
         <input data-key="every" type="number" min="1" step="1">
       </label>
-      <label class="field">Split into
+      <label class="field">Split beats into
         <input data-key="subdivide" type="number" min="1" step="1">
       </label>
-      <label class="field">Shift (frames)
+      <label class="field">Shift all (frames)
         <input data-key="offset_frames" type="number" step="1">
-      </label>
-      <label class="field">Detect
-        <select data-key="mode"><option>beats</option><option>offbeats</option><option>bass</option><option>onsets</option></select>
-      </label>
-      <label class="field">Color
-        <select data-key="color" id="color"></select>
-      </label>
-      <label class="field name">Name ({n} = number)
-        <input data-key="name" type="text" spellcheck="false">
       </label>
     </div>
   </section>
@@ -162,6 +185,6 @@
   <p id="status" role="status" aria-live="polite">Open an audio file to start</p>
   <button class="btn primary" id="generate" type="button" disabled>Download EDL</button>
 </footer>
-<script src="/app.js"></script>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

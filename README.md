@@ -6,7 +6,7 @@ Detects beats in an audio file and writes a marker EDL that DaVinci Resolve impo
 
     ./install.ps1
 
-Needs `uv` and `ffmpeg` on PATH. Creates a venv (librosa) and a Start menu shortcut "Downbeat". The shortcut starts a local server on 127.0.0.1 and opens the page in your browser; the server exits a few seconds after the tab is closed.
+Needs `uv`. Creates a venv (librosa) and a Start menu shortcut "Beatpin". The shortcut starts a local server on 127.0.0.1 and opens the page in your browser; the server exits a few seconds after the tab is closed.
 
 ## Use
 
@@ -20,15 +20,20 @@ Import only adds markers, manual ones are never touched. To avoid doubles, expor
 
 ## Options
 
-- Detect: beats (tempo grid), offbeats, bass (beats + bass-guitar notes) or onsets (every hit); BPM hint, tightness, onset sensitivity
-- Bass mode separates the bass stem with demucs (GPU recommended); install with `uv sync --extra bass`
+- Layers, each toggled on its own with its own marker color and name: beats (tempo grid), offbeats (hits between beats), bass (bass-guitar notes) and onsets (every hit); BPM hint, tightness, onset sensitivity
+- The bass layer separates the bass stem with demucs (GPU recommended); install with `uv sync --extra bass`
 - Every Nth beat, phase, split each beat (half-beats etc.), frame shift
 - Min gap, max markers, marker color, name template (`{n}`)
 - Skip frames that already have a marker (with tolerance)
 
-Settings persist in the browser. Analysis is cached in `%LOCALAPPDATA%\ResolveBeatMarkers`.
+Settings and the last opened file persist in the browser. Analysis is cached in `%LOCALAPPDATA%\ResolveBeatMarkers`.
+
+## Architecture
+
+The browser decodes the audio, draws the waveform, plays it, plans markers and builds the EDL. The server only runs beat detection (librosa) on the mono 22.05 kHz PCM the browser uploads, so a hosted instance (`python -m beatmarkers.server --serve --port N`, no bass layer, 64 MB upload cap, files purged after 24 h) stays light.
 
 ## Dev
 
     uv run pytest
+    node --test tests/js/
     uv run python -m beatmarkers.server

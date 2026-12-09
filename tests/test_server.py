@@ -1,13 +1,14 @@
 import json
+import os
 import threading
+import time
 import urllib.request
-import wave
 from http.server import ThreadingHTTPServer
 
 import numpy as np
 import pytest
 
-from beatmarkers import edl, server
+from beatmarkers import server
 
 
 @pytest.fixture
@@ -20,19 +21,13 @@ def base(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def click_wav(tmp_path):
+def click_pcm():
     sr, secs = 22050, 12
     y = np.zeros(sr * secs, dtype=np.float32)
     for k in range(secs * 2):
         i = int(k * 0.5 * sr)
         y[i:i + 400] = np.sin(np.linspace(0, 80 * np.pi, 400)) * np.hanning(400)
-    p = tmp_path / "clicks.wav"
-    with wave.open(str(p), "wb") as f:
-        f.setnchannels(1)
-        f.setsampwidth(2)
-        f.setframerate(sr)
-        f.writeframes((y * 30000).astype("<i2").tobytes())
-    return p
+    return (y * 30000).astype("<i2").tobytes()
 
 
 def post(url, data, ctype="application/json"):
@@ -45,37 +40,59 @@ def post(url, data, ctype="application/json"):
         return e.code, json.loads(e.read())
 
 
-def test_static_and_defaults(base):
-    assert b"Downbeat" in urllib.request.urlopen(base + "/").read()
-    assert b"function" in urllib.request.urlopen(base + "/app.js").read()
-    d = json.loads(urllib.request.urlopen(base + "/api/defaults").read())
-    assert "Blue" in d["colors"] and d["defaults"]["every"] == 1
+def test_static_and_info(base):
+    assert b"Beatpin" in urllib.request.urlopen(base + "/").read()
+    assert b"import" in urllib.request.urlopen(base + "/app.js").read()
+    assert b"export" in urllib.request.urlopen(base + "/plan.js").read()
+    d = json.loads(urllib.request.urlopen(base + "/api/info").read())
+    assert "beats" in d["layers"] and "onsets" in d["layers"]
 
 
-def test_full_flow(base, click_wav):
-    code, up = post(base + "/api/upload?name=clicks.wav", click_wav.read_bytes(), "application/octet-stream")
+def test_upload_and_analyze(base, click_pcm):
+    code, up = post(base + "/api/upload", click_pcm, "application/octet-stream")
     assert code == 200
-    cfg = {"id": up["id"], "fps": "25", "range_from": "2", "range_to": "6"}
-    code, data = post(base + "/api/analyze", cfg)
-    assert code == 200 and 11.5 < data["duration"] < 12.5 and data["wave"]["rate"] > 100 and len(data["wave"]["peak"]) > 500
-    code, s = post(base + "/api/plan", cfg)
-    assert code == 200 and 6 <= s["add"] <= 10
-    assert all(1.9 <= t <= 6.1 for t in s["times"])
-    code, r = post(base + "/api/edl", cfg)
-    assert code == 200 and len(edl.read_marker_frames(r["text"], 25.0)) == r["count"]
+    code, data = post(base + "/api/analyze", {"id": up["id"], "layers": ["beats", "onsets"], "bpm": "", "tightness": 100, "sensitivity": 0.5})
+    assert code == 200 and 11.5 < data["duration"] < 12.5 and 110 < data["tempo"] < 130
+    assert len(data["layers"]["beats"]) > 8 and data["layers"]["onsets"]
 
 
-def test_audio_range(base, click_wav):
-    _, up = post(base + "/api/upload?name=clicks.wav", click_wav.read_bytes(), "application/octet-stream")
-    full = urllib.request.urlopen(base + "/api/audio?id=" + up["id"]).read()
-    assert full[:4] == b"RIFF" and full[8:12] == b"WAVE" and len(full) > 100000
-    req = urllib.request.Request(base + "/api/audio?id=" + up["id"], headers={"Range": "bytes=10-49"})
-    with urllib.request.urlopen(req) as r:
-        assert r.status == 206 and r.read() == full[10:50]
+def test_unavailable_layer_is_dropped(base, click_pcm, monkeypatch):
+    monkeypatch.setattr(server.analyzer, "available_layers", lambda: ["beats"])
+    _, up = post(base + "/api/upload", click_pcm, "application/octet-stream")
+    code, data = post(base + "/api/analyze", {"id": up["id"], "layers": ["beats", "bass"]})
+    assert code == 200 and list(data["layers"]) == ["beats"]
 
 
 def test_errors(base):
-    code, r = post(base + "/api/plan", {"id": "", "fps": "25"})
+    code, r = post(base + "/api/analyze", {"id": ""})
     assert code == 400 and "audio" in r["error"]
     code, r = post(base + "/api/nope", {})
     assert code == 404
+    code, r = post(base + "/api/analyze", {"id": "abc123"})
+    assert code == 400 and "not found" in r["error"]
+
+
+def test_upload_limit(base, monkeypatch):
+    monkeypatch.setattr(server, "MAX_UPLOAD", 10)
+    code, r = post(base + "/api/upload", b"x" * 20, "application/octet-stream")
+    assert code == 400 and "too large" in r["error"]
+
+
+def test_source_needs_uploaded_audio(base, click_pcm):
+    code, r = post(base + "/api/source?id=abc123&name=a.mp3", b"x", "application/octet-stream")
+    assert code == 400
+    _, up = post(base + "/api/upload", click_pcm, "application/octet-stream")
+    code, r = post(base + "/api/source?id=%s&name=a.mp3" % up["id"], b"x", "application/octet-stream")
+    assert code == 200 and (server.uploads_dir() / (up["id"] + ".mp3")).exists()
+
+
+def test_sweep_removes_only_old_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    up = server.uploads_dir()
+    old, new = up / "old.pcm", up / "new.pcm"
+    old.write_bytes(b"x")
+    new.write_bytes(b"x")
+    stale = time.time() - server.KEEP_SEC - 60
+    os.utime(old, (stale, stale))
+    server.sweep()
+    assert not old.exists() and new.exists()

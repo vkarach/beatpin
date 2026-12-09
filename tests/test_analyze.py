@@ -22,7 +22,7 @@ def test_detects_120_bpm_grid(click_wav, monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     res = analyze.run(str(click_wav), use_cache=False)
     assert 115 <= res["tempo"] <= 125
-    times = res["times"][1:]
+    times = res["layers"]["beats"][1:]
     gaps = [b - a for a, b in zip(times, times[1:])]
     assert len(gaps) > 10 and all(abs(g - 0.5) < 0.03 for g in gaps)
 
@@ -38,28 +38,28 @@ def offbeat_wav(tmp_path):
     return out
 
 
-def test_offbeats_adds_hits_between_beats(offbeat_wav):
+def test_offbeats_layer_has_only_hits_between_beats(offbeat_wav):
     y = analyze.decode(offbeat_wav)
-    beats, _ = analyze.detect(y, "beats")
-    both, _ = analyze.detect(y, "offbeats", sensitivity=0.7)
-    assert set(beats) <= set(both) and len(both) > len(beats)
+    found, _ = analyze.detect(y, ("beats", "offbeats"), sensitivity=0.7)
+    beats, off = found["beats"], found["offbeats"]
+    assert len(off) >= 10 and not set(beats) & set(off)
+    assert all(0.1 < (t % 0.5) < 0.4 for t in off)
 
 
-def test_bass_mode_adds_note_between_beats(offbeat_wav):
+def test_bass_layer_finds_note_between_beats(offbeat_wav):
     y = analyze.decode(offbeat_wav)
-    beats, _ = analyze.detect(y, "beats")
-    bass, _ = analyze.detect(y, "bass", sensitivity=0.7, bass=y)
-    extra = [t for t in bass if all(abs(t - b) > 0.1 for b in beats)]
+    found, _ = analyze.detect(y, ("beats", "bass"), sensitivity=0.7, bass=y)
+    extra = [t for t in found["bass"] if all(abs(t - b) > 0.1 for b in found["beats"])]
     assert len(extra) >= 10 and all(0.1 < (t % 0.5) < 0.4 for t in extra)
 
 
-def test_wave_roundtrip(click_wav):
-    import base64
-    y = analyze.decode(click_wav)
-    w = analyze.wave(y)
-    pk = base64.b64decode(w["peak"])
-    assert abs(w["rate"] - analyze.SR / analyze.WAVE_BIN) < 1e-6
-    assert len(pk) == -(-y.size // analyze.WAVE_BIN) and max(pk) == 255
+def test_layers_are_cached_separately(click_wav, monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    first = analyze.run(str(click_wav), ["beats"])
+    both = analyze.run(str(click_wav), ["beats", "onsets"])
+    assert both["layers"]["beats"] == first["layers"]["beats"] and both["layers"]["onsets"]
+    monkeypatch.setattr(analyze, "detect", lambda *a, **k: (_ for _ in ()).throw(AssertionError("not cached")))
+    assert analyze.run(str(click_wav), ["onsets", "beats"]) == both
 
 
 def test_cache_roundtrip(click_wav, monkeypatch, tmp_path):
@@ -67,6 +67,24 @@ def test_cache_roundtrip(click_wav, monkeypatch, tmp_path):
     first = analyze.run(str(click_wav))
     monkeypatch.setattr(analyze, "decode", lambda *a, **k: (_ for _ in ()).throw(AssertionError("not cached")))
     assert analyze.run(str(click_wav)) == first
+
+
+def test_pcm_upload_matches_decoded_wav(click_wav, tmp_path):
+    y = analyze.decode(click_wav)
+    pcm = tmp_path / "clicks.pcm"
+    pcm.write_bytes((y * 32767).astype("<i2").tobytes())
+    res = analyze.run(str(pcm), use_cache=False)
+    assert 115 <= res["tempo"] <= 125 and abs(res["duration"] - 12) < 0.1
+
+
+def test_bass_source_is_the_original_next_to_pcm(tmp_path):
+    pcm = tmp_path / "abc.pcm"
+    pcm.write_bytes(b"x")
+    with pytest.raises(RuntimeError):
+        analyze.bass_source(pcm)
+    src = tmp_path / "abc.mp3"
+    src.write_bytes(b"x")
+    assert analyze.bass_source(pcm) == src
 
 
 def test_missing_file_reports_error(tmp_path, capsys):

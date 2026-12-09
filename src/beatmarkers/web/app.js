@@ -1,7 +1,9 @@
-"use strict";
+import { COLORS, DEFAULTS, FPS, LAYERS, edlText, plan as planOf } from "./plan.js";
+import { SR, decodeFile, fileDelay, forgetFile, saveFile, savedFile, toPcm16, wave } from "./audio.js";
+
 const $ = (s) => document.querySelector(s);
-const ANALYSIS_KEYS = new Set(["mode", "bpm", "tightness", "sensitivity"]);
-const state = { id: null, name: "", data: null, view: [0, 1], sel: null, playhead: 0, summary: null, existing: "", resetView: false };
+const ANALYSIS_KEYS = new Set(["bpm", "tightness", "sensitivity"]);
+const state = { id: null, name: "", local: null, info: { layers: [] }, data: null, view: [0, 1], sel: null, playhead: 0, summary: null, existing: "", resetView: false };
 const inputs = [...document.querySelectorAll("[data-key]")];
 const canvas = $("#wave");
 const ctx = canvas.getContext("2d");
@@ -32,16 +34,6 @@ const debounce = (fn, ms) => {
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 };
 
-function parseTime(text) {
-  text = text.trim().replace(",", ".");
-  if (!text) return null;
-  const m = /^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(text);
-  if (!m) return NaN;
-  if (m[1] !== undefined && m[2] !== undefined) return +m[1] * 3600 + +m[2] * 60 + +m[3];
-  if (m[1] !== undefined) return +m[1] * 60 + +m[3];
-  return +m[3];
-}
-
 function fmt(sec) {
   sec = Math.max(0, sec);
   const m = Math.floor(sec / 60);
@@ -49,7 +41,7 @@ function fmt(sec) {
 }
 
 function cfg() {
-  const c = { id: state.id, existing_edl: state.existing };
+  const c = { existing_edl: state.existing };
   for (const el of inputs) c[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
   return c;
 }
@@ -67,26 +59,57 @@ async function api(path, body) {
   return j;
 }
 
+const layerColor = (l) => MARKER_COLORS[$("[data-key=color_" + l + "]").value] || colors.accent;
+
+function syncSwatches() {
+  for (const row of document.querySelectorAll(".layer")) {
+    row.querySelector(".sw").style.setProperty("--sw", layerColor(row.dataset.layer));
+  }
+}
+
 function summaryText(s) {
-  const parts = [s.add + " markers", fmt(s.range[0]) + " - " + fmt(s.range[1])];
+  const per = Object.entries(s.layers).map(([l, v]) => v.add + " " + l);
+  const parts = [per.length ? per.join(", ") : "No layer selected", fmt(s.range[0]) + " - " + fmt(s.range[1])];
   if (s.tempo) parts.push(Math.round(s.tempo) + " BPM");
   if (s.skipped_existing) parts.push(s.skipped_existing + " skipped (existing marker)");
   if (s.skipped_gap) parts.push(s.skipped_gap + " skipped (min gap)");
   return parts.join("  |  ");
 }
 
+async function upload() {
+  const up = await fetch("/api/upload", { method: "POST", body: state.local.pcm });
+  const j = await up.json();
+  if (!up.ok) throw new Error(j.error);
+  state.id = j.id;
+  if (state.info.layers.includes("bass")) {
+    const r = await fetch("/api/source?id=" + j.id + "&name=" + encodeURIComponent(state.name), { method: "POST", body: state.file });
+    if (!r.ok) throw new Error((await r.json()).error);
+  }
+}
+
+async function detect(c) {
+  const body = { id: state.id, layers: LAYERS.filter((l) => c["use_" + l]), bpm: c.bpm, tightness: c.tightness, sensitivity: c.sensitivity };
+  try {
+    return await api("/api/analyze", body);
+  } catch (e) {
+    if (!/not found/.test(e.message)) throw e;
+    await upload();
+    return api("/api/analyze", { ...body, id: state.id });
+  }
+}
+
 let aSeq = 0;
 async function analyze() {
-  if (!state.id) return;
+  if (!state.local) return;
   const seq = ++aSeq;
   setStatus("Analyzing...", "busy");
   try {
-    const d = await api("/api/analyze", cfg());
+    const d = await detect(cfg());
     if (seq !== aSeq) return;
     const first = !state.data;
-    d.wave = { rate: d.wave.rate, peak: Uint8Array.from(atob(d.wave.peak), (c) => c.charCodeAt(0)) };
-    state.data = d;
-    if (state.resetView) { state.view = [0, d.duration]; state.resetView = false; }
+    const { duration, wave: w, delay } = state.local;
+    state.data = { layers: d.layers, tempo: d.tempo, duration, wave: w, resolve_delay: delay };
+    if (state.resetView) { state.view = [0, duration]; state.resetView = false; }
     if (first) revealWave();
     $("#generate").disabled = false;
     plan();
@@ -95,13 +118,10 @@ async function analyze() {
   }
 }
 
-let pSeq = 0;
-async function plan() {
+function plan() {
   if (!state.data) return;
-  const seq = ++pSeq;
   try {
-    const s = await api("/api/plan", cfg());
-    if (seq !== pSeq) return;
+    const { summary: s } = planOf(cfg(), state.data);
     state.summary = s;
     const typed = $("[data-key=range_from]").value.trim() || $("[data-key=range_to]").value.trim();
     state.sel = typed ? s.range : null;
@@ -111,7 +131,6 @@ async function plan() {
     }
     setStatus(summaryText(s));
   } catch (e) {
-    if (seq !== pSeq) return;
     state.summary = null;
     setStatus(e.message, "error");
   }
@@ -120,15 +139,18 @@ async function plan() {
 const planSoon = debounce(plan, 120);
 const analyzeSoon = debounce(analyze, 500);
 
-async function loadFile(file) {
+let loadSeq = 0;
+async function loadFile(file, restore) {
   if (!file) return;
   stop();
-  setStatus("Uploading " + file.name + "...", "busy");
+  const seq = ++loadSeq;
+  setStatus("Decoding " + file.name + "...", "busy");
   state.name = file.name;
   $("#fileName").textContent = file.name;
   $("#clearFile").hidden = false;
-  audio.removeAttribute("src");
+  releaseAudio();
   state.data = null;
+  state.local = null;
   state.summary = null;
   state.sel = null;
   hist.undo = [];
@@ -140,22 +162,37 @@ async function loadFile(file) {
   $("#generate").disabled = true;
   draw();
   try {
-    const r = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error);
-    state.id = j.id;
-    audio.src = "/api/audio?id=" + j.id;
+    const [y, delay] = await Promise.all([decodeFile(file), fileDelay(file)]);
+    if (seq !== loadSeq) return;
+    state.local = { duration: y.length / SR, wave: wave(y), delay, pcm: toPcm16(y) };
+    state.file = file;
+    audio.src = URL.createObjectURL(file);
+    setStatus("Uploading...", "busy");
+    await upload();
+    if (seq !== loadSeq) return;
+    saveFile(file);
+    if (restore) {
+      state.playhead = restore.playhead || 0;
+      if (restore.view && restore.view[1] > restore.view[0]) { state.view = restore.view; state.resetView = false; }
+    }
     analyze();
   } catch (e) {
-    setStatus(e.message, "error");
+    if (seq === loadSeq) setStatus(e.message, "error");
   }
+}
+
+function releaseAudio() {
+  if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+  audio.removeAttribute("src");
+  audio.load();
 }
 
 function closeFile() {
   stop();
-  audio.removeAttribute("src");
-  audio.load();
-  Object.assign(state, { id: null, name: "", data: null, summary: null, sel: null, playhead: 0, view: [0, 1] });
+  loadSeq++;
+  releaseAudio();
+  forgetFile();
+  Object.assign(state, { id: null, name: "", file: null, local: null, data: null, summary: null, sel: null, playhead: 0, view: [0, 1] });
   hist.undo = [];
   hist.redo = [];
   $("[data-key=range_from]").value = "";
@@ -169,16 +206,18 @@ function closeFile() {
   save();
 }
 
-async function generate() {
+function generate() {
   try {
-    const r = await api("/api/edl", cfg());
-    const blob = new Blob([r.text], { type: "text/plain" });
+    const c = cfg();
+    const { summary, result } = planOf(c, state.data);
+    if (!result.add.length) throw new Error("no markers to write in this range");
+    const blob = new Blob([edlText(result, c, summary.fps)], { type: "text/plain" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = state.name.replace(/\.[^.]+$/, "") + ".beatmarkers.edl";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    setStatus(r.count + " markers saved to Downloads. In Resolve: File > Import > Timeline Markers from EDL...");
+    setStatus(summary.add + " markers saved to Downloads. In Resolve: File > Import > Timeline Markers from EDL...");
   } catch (e) {
     setStatus(e.message, "error");
   }
@@ -261,7 +300,7 @@ function draw() {
     ctx.fill();
     ctx.restore();
   }
-  const marks = state.summary ? state.summary.times : state.data.times;
+  const marks = state.summary ? state.summary.times : [];
   const spacing = marks.length > 1 ? (w() / (v1 - v0)) * ((marks[marks.length - 1] - marks[0]) / marks.length) : 999;
   markFull = spacing > (markFull ? 32 : 44);
   const want = markFull ? 1 : 0;
@@ -276,8 +315,13 @@ function draw() {
   const len = 12 + (H - 34) * f;
   const lw = Math.max(1, Math.round(dpr)) / dpr;
   ctx.globalAlpha = 0.6 + 0.25 * f;
-  ctx.fillStyle = MARKER_COLORS[$("#color").value] || colors.accent;
-  for (const t of marks) if (t >= v0 && t <= v1) ctx.fillRect(Math.round(px(t) * dpr) / dpr, H - len, lw, len);
+  ctx.globalAlpha = 0.6 + 0.25 * f;
+  if (state.summary) {
+    for (const [l, v] of Object.entries(state.summary.layers)) {
+      ctx.fillStyle = layerColor(l);
+      for (const t of v.times) if (t >= v0 && t <= v1) ctx.fillRect(Math.round(px(t) * dpr) / dpr, H - len, lw, len);
+    }
+  }
   ctx.globalAlpha = 1;
   const step = niceStep(v1 - v0);
   ctx.fillStyle = colors.sub;
@@ -636,7 +680,7 @@ function toggleTick() {
 }
 
 function jumpMarker(dir) {
-  const ts = state.summary ? state.summary.times : state.data.times;
+  const ts = state.summary ? state.summary.times : [];
   if (!ts.length) return;
   const j = dir > 0 ? lowerBound(ts, state.playhead + 0.011) : lowerBound(ts, state.playhead - 0.01) - 1;
   if (j >= 0 && j < ts.length) seek(ts[j]);
@@ -738,14 +782,17 @@ function save() {
   const out = {};
   for (const k of Object.keys(c)) if (k !== "id" && k !== "existing_edl") out[k] = c[k];
   localStorage.setItem("bm.cfg", JSON.stringify(out));
-  localStorage.setItem("bm.file", JSON.stringify({ id: state.id, name: state.name, playhead: state.playhead, view: state.view }));
+  localStorage.setItem("bm.file", JSON.stringify({ name: state.name, playhead: state.playhead, view: state.view }));
 }
 
 for (const el of inputs) {
   el.addEventListener("input", () => {
     save();
-    if (ANALYSIS_KEYS.has(el.dataset.key)) analyzeSoon();
+    const k = el.dataset.key;
+    const missing = k.startsWith("use_") && el.checked && state.data && !(k.slice(4) in state.data.layers);
+    if (ANALYSIS_KEYS.has(k) || missing) analyzeSoon();
     else planSoon();
+    if (k.startsWith("color_")) syncSwatches();
   });
 }
 
@@ -779,33 +826,31 @@ async function init() {
     readColors();
     draw();
   });
-  const meta = await (await fetch("/api/defaults")).json();
-  for (const f of meta.fps) $("#fps").add(new Option(f, f));
-  for (const c of meta.colors) $("#color").add(new Option(c, c));
+  try { state.info = await (await fetch("/api/info")).json(); } catch { state.info = { layers: ["beats", "offbeats", "onsets"] }; }
+  for (const f of Object.keys(FPS)) $("#fps").add(new Option(f, f));
+  for (const sel of document.querySelectorAll(".colorsel")) for (const c of COLORS) sel.add(new Option(c, c));
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("bm.cfg") || "{}"); } catch { saved = {}; }
-  const vals = { ...meta.defaults, ...saved };
+  const vals = { ...DEFAULTS, ...saved };
   for (const el of inputs) {
     const v = vals[el.dataset.key];
     if (v === undefined) continue;
     if (el.type === "checkbox") el.checked = !!v;
     else el.value = v;
   }
+  for (const row of document.querySelectorAll(".layer")) {
+    if (state.info.layers.includes(row.dataset.layer)) continue;
+    row.hidden = true;
+    row.querySelector("[data-key^=use_]").checked = false;
+  }
+  syncSwatches();
   $("#tick").setAttribute("aria-pressed", localStorage.getItem("bm.tick") !== "0");
   $("#vol").value = localStorage.getItem("bm.vol") ?? "0.8";
   muted = localStorage.getItem("bm.mute") === "1";
   setVolume();
   const f = JSON.parse(localStorage.getItem("bm.file") || "null");
-  if (f && f.id) {
-    state.id = f.id;
-    state.name = f.name;
-    state.playhead = f.playhead || 0;
-    if (f.view && f.view[1] > f.view[0]) state.view = f.view; else state.resetView = true;
-    $("#fileName").textContent = f.name;
-    $("#clearFile").hidden = false;
-    audio.src = "/api/audio?id=" + f.id;
-    analyze();
-  }
+  const file = f && f.name ? await savedFile() : null;
+  if (file) loadFile(file, f);
   ready = true;
   draw();
   const ping = () => fetch("/api/ping", { method: "POST" }).catch(() => {});

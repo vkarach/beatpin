@@ -4,11 +4,15 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 SR = 22050
-CACHE_VERSION = 8
-WAVE_BIN = 110
+CACHE_VERSION = 11
+LAYERS = ("beats", "offbeats", "bass", "onsets")
+LAYER_PARAMS = {"beats": ("bpm", "tightness"), "offbeats": ("bpm", "tightness", "sensitivity"),
+                "bass": ("sensitivity",), "onsets": ("sensitivity",)}
+BASS_LOCK = threading.Lock()
 
 
 def cache_dir():
@@ -22,6 +26,12 @@ def cache_key(path, params):
     return hashlib.sha1(raw.encode()).hexdigest()
 
 
+def available_layers():
+    import importlib.util
+    has_bass = importlib.util.find_spec("demucs") is not None
+    return [name for name in LAYERS if name != "bass" or has_bass]
+
+
 def decode(path, ffmpeg="ffmpeg"):
     import numpy as np
     cmd = [ffmpeg, "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
@@ -31,44 +41,49 @@ def decode(path, ffmpeg="ffmpeg"):
     return np.frombuffer(proc.stdout, dtype="<f4")
 
 
-def playback_wav(path, ffmpeg="ffmpeg"):
-    src = Path(path)
-    out = src.parent.parent / "playback" / (src.stem + ".wav")
-    if out.exists():
-        return out
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".part")
-    cmd = [ffmpeg, "-v", "error", "-y", "-i", str(src), "-vn", "-ac", "2", "-ar", "44100",
-           "-c:a", "pcm_s16le", "-f", "wav", str(tmp)]
-    proc = subprocess.run(cmd, capture_output=True)
-    if proc.returncode != 0:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError("ffmpeg failed: " + proc.stderr.decode(errors="replace").strip())
-    tmp.replace(out)
-    return out
+def load(path, ffmpeg="ffmpeg"):
+    import numpy as np
+    if Path(path).suffix == ".pcm":
+        return np.fromfile(path, dtype="<i2").astype(np.float32) / 32768.0
+    return decode(path, ffmpeg)
 
 
-def detect(y, mode="beats", bpm=None, tightness=100.0, sensitivity=0.5, bass=None):
+def bass_source(path):
+    path = Path(path)
+    if path.suffix != ".pcm":
+        return path
+    found = [f for f in path.parent.glob(path.stem + ".*") if f != path]
+    if not found:
+        raise RuntimeError("bass separation needs the original file")
+    return found[0]
+
+
+def detect(y, layers=("beats",), bpm=None, tightness=100.0, sensitivity=0.5, bass=None):
     import librosa
     import numpy as np
     hop = 256
-    if mode == "onsets":
+    out, tempo = {}, None
+    if "beats" in layers or "offbeats" in layers:
+        env = librosa.onset.onset_strength(y=y, sr=SR, hop_length=hop)
+        t, frames = librosa.beat.beat_track(
+            onset_envelope=env, sr=SR, hop_length=hop, bpm=bpm, tightness=tightness, trim=False
+        )
+        tempo = float(np.atleast_1d(t)[0])
+        frames = snap_to_onsets(env, frames, window=6)
+        if "beats" in layers:
+            out["beats"] = refine(y, librosa.frames_to_time(frames, sr=SR, hop_length=hop))
+        if "offbeats" in layers:
+            hits = offbeat_hits(y, frames, hop, sensitivity)
+            out["offbeats"] = refine(y, librosa.frames_to_time(hits, sr=SR, hop_length=hop))
+    if "onsets" in layers:
         delta = max(0.02, 0.3 * (1.0 - sensitivity))
         frames = librosa.onset.onset_detect(y=y, sr=SR, hop_length=hop, delta=delta, backtrack=False)
-        return refine(y, librosa.frames_to_time(frames, sr=SR, hop_length=hop)), None
-    env = librosa.onset.onset_strength(y=y, sr=SR, hop_length=hop)
-    tempo, frames = librosa.beat.beat_track(
-        onset_envelope=env, sr=SR, hop_length=hop, bpm=bpm, tightness=tightness, trim=False
-    )
-    frames = snap_to_onsets(env, frames, window=6)
-    if mode == "offbeats":
-        frames = add_offbeats(y, frames, hop, sensitivity)
-    times = refine(y, librosa.frames_to_time(frames, sr=SR, hop_length=hop))
-    if mode == "bass":
+        out["onsets"] = refine(y, librosa.frames_to_time(frames, sr=SR, hop_length=hop))
+    if "bass" in layers:
         if bass is None:
-            raise ValueError("bass mode needs a separated bass stem")
-        times = merge_close(times + bass_notes(bass, sensitivity), 0.06)
-    return times, float(np.atleast_1d(tempo)[0])
+            raise ValueError("bass layer needs a separated bass stem")
+        out["bass"] = bass_notes(bass, sensitivity)
+    return out, tempo
 
 
 def bass_notes(stem, sensitivity):
@@ -87,8 +102,13 @@ def bass_notes(stem, sensitivity):
 
 def separate_bass(path):
     out = cache_dir() / "bass" / (cache_key(path, {"stem": "bass"}) + ".wav")
-    if out.exists():
-        return out
+    with BASS_LOCK:
+        if not out.exists():
+            _separate(path, out)
+    return out
+
+
+def _separate(path, out):
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         cmd = [sys.executable, "-m", "demucs", "-n", "htdemucs", "--two-stems", "bass", "-o", tmp, str(path)]
@@ -99,15 +119,6 @@ def separate_bass(path):
             raise RuntimeError("bass separation failed (install with: uv sync --extra bass): " + tail[0])
         out.parent.mkdir(parents=True, exist_ok=True)
         found[0].replace(out)
-    return out
-
-
-def merge_close(times, gap):
-    out = []
-    for t in sorted(times):
-        if not out or t - out[-1] >= gap:
-            out.append(t)
-    return out
 
 
 def refine(y, times):
@@ -144,14 +155,14 @@ def hit_envelope(y, hop):
     return np.maximum(norm(full), norm(low))
 
 
-def add_offbeats(y, beat_frames, hop, sensitivity):
+def offbeat_hits(y, beat_frames, hop, sensitivity):
     import librosa
     import numpy as np
     env = hit_envelope(y, hop)
     delta = 0.05 + 0.6 * (1.0 - sensitivity)
     hits = librosa.util.peak_pick(env, pre_max=3, post_max=3, pre_avg=12, post_avg=12, delta=delta, wait=5)
     beats = np.array(sorted(beat_frames))
-    out = list(beats)
+    out = []
     for h in hits:
         i = int(np.searchsorted(beats, h)) - 1
         if i < 0 or i + 1 >= len(beats):
@@ -160,18 +171,6 @@ def add_offbeats(y, beat_frames, hop, sensitivity):
         if 0.2 <= phase <= 0.8:
             out.append(int(h))
     return sorted(set(out))
-
-
-def wave(y):
-    import base64
-    import numpy as np
-    n = WAVE_BIN
-    m = ((y.size + n - 1) // n) * n
-    pad = np.zeros(m, dtype=np.float32)
-    pad[:y.size] = y
-    peak = np.abs(pad).reshape(-1, n).max(axis=1)
-    top = float(peak.max()) or 1.0
-    return {"rate": SR / n, "peak": base64.b64encode(np.round(peak / top * 255).astype(np.uint8).tobytes()).decode()}
 
 
 def snap_to_onsets(env, frames, window):
@@ -184,26 +183,44 @@ def snap_to_onsets(env, frames, window):
     return sorted(set(out))
 
 
-def run(path, mode="beats", bpm=None, tightness=100.0, sensitivity=0.5, ffmpeg="ffmpeg", use_cache=True):
-    params = {"mode": mode, "bpm": bpm, "tightness": tightness, "sensitivity": sensitivity}
-    cache_file = cache_dir() / (cache_key(path, params) + ".json")
-    if use_cache and cache_file.exists():
-        return json.loads(cache_file.read_text())
-    y = decode(path, ffmpeg)
-    if y.size == 0:
-        raise RuntimeError("no audio decoded from " + str(path))
-    stem = decode(separate_bass(path), ffmpeg) if mode == "bass" else None
-    times, tempo = detect(y, mode, bpm, tightness, sensitivity, stem)
-    result = {"times": times, "tempo": tempo, "duration": y.size / SR, "wave": wave(y)}
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    cache_file.write_text(json.dumps(result))
-    return result
+def cached_part(path, name, params, use_cache):
+    f = cache_dir() / (cache_key(path, {"part": name, **params}) + ".json")
+    return f, (json.loads(f.read_text()) if use_cache and f.exists() else None)
+
+
+def store_part(f, value):
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(value))
+    return value
+
+
+def run(path, layers=("beats",), bpm=None, tightness=100.0, sensitivity=0.5, ffmpeg="ffmpeg", use_cache=True):
+    layers = [name for name in LAYERS if name in layers]
+    allp = {"bpm": bpm, "tightness": tightness, "sensitivity": sensitivity}
+    parts, files = {}, {}
+    for name in layers:
+        files[name], parts[name] = cached_part(path, name, {k: allp[k] for k in LAYER_PARAMS[name]}, use_cache)
+    missing = [name for name in layers if parts[name] is None]
+    meta_file, meta = cached_part(path, "meta", {}, use_cache)
+    if missing or meta is None:
+        y = load(path, ffmpeg)
+        if y.size == 0:
+            raise RuntimeError("no audio decoded from " + str(path))
+    if meta is None:
+        meta = store_part(meta_file, {"duration": y.size / SR})
+    if missing:
+        stem = decode(separate_bass(bass_source(path)), ffmpeg) if "bass" in missing else None
+        found, tempo = detect(y, missing, bpm, tightness, sensitivity, stem)
+        for name in missing:
+            parts[name] = store_part(files[name], {"times": found[name], "tempo": tempo if name in ("beats", "offbeats") else None})
+    tempo = next((parts[n]["tempo"] for n in ("beats", "offbeats") if n in parts), None)
+    return {"layers": {n: parts[n]["times"] for n in layers}, "tempo": tempo, "duration": meta["duration"]}
 
 
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("audio")
-    p.add_argument("--mode", choices=["beats", "offbeats", "bass", "onsets"], default="beats")
+    p.add_argument("--layers", default="beats", help="comma list of: " + ", ".join(LAYERS))
     p.add_argument("--bpm", type=float)
     p.add_argument("--tightness", type=float, default=100.0)
     p.add_argument("--sensitivity", type=float, default=0.5)
@@ -211,7 +228,11 @@ def main(argv=None):
     p.add_argument("--no-cache", action="store_true")
     a = p.parse_args(argv)
     try:
-        res = run(a.audio, a.mode, a.bpm, a.tightness, a.sensitivity, a.ffmpeg, not a.no_cache)
+        wanted = [s.strip() for s in a.layers.split(",") if s.strip()]
+        bad = [s for s in wanted if s not in LAYERS]
+        if bad:
+            raise ValueError("unknown layer: " + ", ".join(bad))
+        res = run(a.audio, wanted, a.bpm, a.tightness, a.sensitivity, a.ffmpeg, not a.no_cache)
     except Exception as e:
         print(json.dumps({"error": str(e)}))
         return 1
