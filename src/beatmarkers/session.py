@@ -71,6 +71,7 @@ def clean(cfg):
                 raise ValueError("%s must be a number" % k)
         else:
             out[k] = str(raw).strip()
+    out["place_tc"] = out["place_tc"] or DEFAULTS["place_tc"]
     out["every"], out["subdivide"] = max(1, out["every"]), max(1, out["subdivide"])
     return out
 
