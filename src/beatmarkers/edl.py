@@ -15,6 +15,8 @@ def tc_to_frames(tc, fps):
         raise ValueError("bad timecode: %r (expected HH:MM:SS:FF)" % tc)
     h, mi, s, f = (int(x) for x in m.groups())
     n = nominal(fps)
+    if mi > 59 or s > 59 or f >= n:
+        raise ValueError("bad timecode %r: frames must be 0-%d at %s fps" % (tc, n - 1, fps))
     return ((h * 60 + mi) * 60 + s) * n + f
 
 
