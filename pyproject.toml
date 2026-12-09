@@ -5,6 +5,18 @@ description = "Beat detection to DaVinci Resolve timeline markers"
 requires-python = ">=3.11,<3.13"
 dependencies = ["numpy", "librosa"]
 
+[project.optional-dependencies]
+bass = ["demucs", "torch", "torchaudio"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [dependency-groups]
 dev = ["pytest"]
 

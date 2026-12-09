@@ -57,7 +57,7 @@ def test_full_flow(base, click_wav):
     assert code == 200
     cfg = {"id": up["id"], "fps": "25", "range_from": "2", "range_to": "6"}
     code, data = post(base + "/api/analyze", cfg)
-    assert code == 200 and 11.5 < data["duration"] < 12.5 and len(data["peaks"]) > 500
+    assert code == 200 and 11.5 < data["duration"] < 12.5 and data["wave"]["rate"] > 100 and len(data["wave"]["peak"]) > 500
     code, s = post(base + "/api/plan", cfg)
     assert code == 200 and 6 <= s["add"] <= 10
     assert all(1.9 <= t <= 6.1 for t in s["times"])
@@ -67,11 +67,11 @@ def test_full_flow(base, click_wav):
 
 def test_audio_range(base, click_wav):
     _, up = post(base + "/api/upload?name=clicks.wav", click_wav.read_bytes(), "application/octet-stream")
-    raw = click_wav.read_bytes()
-    assert urllib.request.urlopen(base + "/api/audio?id=" + up["id"]).read() == raw
+    full = urllib.request.urlopen(base + "/api/audio?id=" + up["id"]).read()
+    assert full[:4] == b"RIFF" and full[8:12] == b"WAVE" and len(full) > 100000
     req = urllib.request.Request(base + "/api/audio?id=" + up["id"], headers={"Range": "bytes=10-49"})
     with urllib.request.urlopen(req) as r:
-        assert r.status == 206 and r.read() == raw[10:50]
+        assert r.status == 206 and r.read() == full[10:50]
 
 
 def test_errors(base):

@@ -18,6 +18,7 @@ from . import edl, session
 WEB = Path(__file__).parent / "web"
 PORT = 8765
 IDLE_EXIT_SEC = 25
+WAV_LOCK = threading.Lock()
 
 
 def uploads_dir():
@@ -70,9 +71,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"defaults": session.DEFAULTS, "colors": session.COLORS, "fps": list(edl.FPS_PRESETS)})
         if path == "/api/audio":
             try:
-                return self.send_audio(audio_path(parse_qs(urlparse(self.path).query).get("id", [""])[0]))
+                src = audio_path(parse_qs(urlparse(self.path).query).get("id", [""])[0])
+                with WAV_LOCK:
+                    wav = analyzer.playback_wav(src, shutil.which("ffmpeg") or "ffmpeg")
+                return self.send_audio(wav)
             except ValueError as e:
                 return self.send_json({"error": str(e)}, 404)
+            except RuntimeError as e:
+                return self.send_json({"error": str(e)}, 500)
         name = "index.html" if path == "/" else path.lstrip("/")
         f = (WEB / name).resolve()
         if WEB.resolve() not in f.parents and f != WEB.resolve() or not f.is_file():

@@ -20,7 +20,8 @@ Import only adds markers, manual ones are never touched. To avoid doubles, expor
 
 ## Options
 
-- Detect: beats (tempo grid) or onsets (every hit); BPM hint, tightness, onset sensitivity
+- Detect: beats (tempo grid), offbeats, bass (beats + bass-guitar notes) or onsets (every hit); BPM hint, tightness, onset sensitivity
+- Bass mode separates the bass stem with demucs (GPU recommended); install with `uv sync --extra bass`
 - Every Nth beat, phase, split each beat (half-beats etc.), frame shift
 - Min gap, max markers, marker color, name template (`{n}`)
 - Skip frames that already have a marker (with tolerance)
