@@ -35,5 +35,5 @@ The browser decodes the audio, draws the waveform, plays it, plans markers and b
 ## Dev
 
     uv run pytest
-    node --test tests/js/
+    node --test tests/js/plan.test.mjs
     uv run python -m beatmarkers.server
