@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, clean, edlText, framesToTc, parseTime, plan, planMarkers, readMarkerFrames, tcToFrames, thinBeats, toTimelineFrames, formatMarkers, fieldError, rangeText, typedTimecode } from "../../src/beatmarkers/web/plan.js";
-import { peakBetween, resolveDelay, wave, SR } from "../../src/beatmarkers/web/audio.js";
+import { peakBetween, resolveDelay, wave, wavBytes, SR } from "../../src/beatmarkers/web/audio.js";
 
 const data = () => ({
   layers: { beats: Array.from({ length: 20 }, (_, i) => i * 0.5), bass: [0, 0.25, 0.75, 1.25], offbeats: [0.25, 0.7, 0.9], onsets: [0, 0.35] },
@@ -185,4 +185,12 @@ test("waveform shape does not jump between zoom steps", () => {
   for (let p = 0; p < 300; p += 1.37) {
     assert.ok(Math.abs(peakBetween(pk, p, p + 0.999) - peakBetween(pk, p, p + 1.001)) < 0.01);
   }
+});
+
+test("wavBytes writes interleaved 16-bit PCM with a matching header", () => {
+  const v = new DataView(wavBytes([Float32Array.of(0, 1), Float32Array.of(-1, 2)], 48000));
+  const tag = (at) => String.fromCharCode(...new Uint8Array(v.buffer, at, 4));
+  assert.deepEqual([tag(0), tag(8), tag(36)], ["RIFF", "WAVE", "data"]);
+  assert.deepEqual([v.getUint16(22, true), v.getUint32(24, true), v.getUint32(40, true)], [2, 48000, 8]);
+  assert.deepEqual([44, 46, 48, 50].map((at) => v.getInt16(at, true)), [0, -32767, 32767, 32767]);
 });

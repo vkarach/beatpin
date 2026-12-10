@@ -1,14 +1,41 @@
 export const SR = 22050;
 export const WAVE_BIN = 110;
 
-export async function decodeFile(file) {
-  const ctx = new OfflineAudioContext(1, 1, SR);
-  let buf;
+const PLAY_SR = 48000;
+
+async function decode(file, rate) {
+  const ctx = new OfflineAudioContext(1, 1, rate);
   try {
-    buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    return await ctx.decodeAudioData(await file.arrayBuffer());
   } catch {
     throw new Error("this browser cannot decode " + file.name);
   }
+}
+
+export function wavBytes(channels, rate) {
+  const n = channels[0].length, step = channels.length * 2, size = n * step;
+  const bytes = new ArrayBuffer(44 + size), v = new DataView(bytes);
+  const tag = (at, s) => { for (let i = 0; i < 4; i++) v.setUint8(at + i, s.charCodeAt(i)); };
+  tag(0, "RIFF"); v.setUint32(4, 36 + size, true); tag(8, "WAVE");
+  tag(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, channels.length, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * step, true); v.setUint16(32, step, true); v.setUint16(34, 16, true);
+  tag(36, "data"); v.setUint32(40, size, true);
+  const out = new Int16Array(bytes, 44);
+  channels.forEach((ch, c) => {
+    for (let i = 0; i < n; i++) out[i * channels.length + c] = Math.max(-1, Math.min(1, ch[i])) * 32767;
+  });
+  return bytes;
+}
+
+// seeking inside a compressed file lands up to seconds off, so the player gets decoded WAV
+export async function playbackBlob(file) {
+  const buf = await decode(file, PLAY_SR);
+  const channels = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
+  return new Blob([wavBytes(channels, PLAY_SR)], { type: "audio/wav" });
+}
+
+export async function decodeFile(file) {
+  const buf = await decode(file, SR);
   const n = buf.length, mono = new Float32Array(n);
   for (let c = 0; c < buf.numberOfChannels; c++) {
     const ch = buf.getChannelData(c);

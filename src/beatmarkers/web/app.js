@@ -1,5 +1,5 @@
 import { COLORS, DEFAULTS, FPS, LAYERS, edlText, fieldError, plan as planOf, rangeText, typedTimecode } from "./plan.js";
-import { SR, decodeFile, fileDelay, forgetFile, peakBetween, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
+import { SR, decodeFile, fileDelay, forgetFile, peakBetween, playbackBlob, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
 import { usePicker } from "./picker.js";
 
 const $ = (s) => document.querySelector(s);
@@ -229,21 +229,23 @@ async function loadFile(file, restore) {
     const hit = restore && await savedResult();
     if (seq !== loadSeq) return;
     if (hit && hit.version === state.info.version && hit.name === file.name && hit.size === file.size) {
+      const playable = await playbackBlob(file);
+      if (seq !== loadSeq) return;
       state.local = { ...hit.local };
       state.id = hit.id;
       state.file = file;
-      audio.src = URL.createObjectURL(file);
+      audio.src = URL.createObjectURL(playable);
       place();
       const c = cfg();
       if (hit.params === paramsOf(c) && LAYERS.every((l) => !c["use_" + l] || l in hit.layers)) show(hit);
       else analyze();
       return;
     }
-    const [y, delay] = await Promise.all([decodeFile(file), fileDelay(file)]);
+    const [y, delay, playable] = await Promise.all([decodeFile(file), fileDelay(file), playbackBlob(file)]);
     if (seq !== loadSeq) return;
     state.local = { duration: y.length / SR, wave: wave(y), delay, pcm: toPcm16(y) };
     state.file = file;
-    audio.src = URL.createObjectURL(file);
+    audio.src = URL.createObjectURL(playable);
     setStatus("Uploading...", "busy");
     await upload();
     if (seq !== loadSeq) return;
