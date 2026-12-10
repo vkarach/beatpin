@@ -25,6 +25,9 @@
       <input data-key="place_tc" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="01:00:00:00">
     </label>
     <div class="hbtns">
+    <button class="icon" type="button" aria-label="Advanced settings" data-tip="Advanced settings" popovertarget="advanced">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
     <button class="icon" id="help" type="button" aria-label="Keyboard shortcuts" data-tip="Shortcuts (?)" popovertarget="keys">?</button>
     <button class="icon" id="theme" type="button" aria-label="Switch theme" data-tip="Switch theme">
       <svg class="moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.3A8.6 8.6 0 0 1 9.7 3.5a8.6 8.6 0 1 0 10.8 10.8z"/></svg>
@@ -99,36 +102,22 @@
     <p class="muted hint">{n} in a name = marker number within its layer</p>
   </section>
 
-  <div class="side">
-  <section class="card">
-    <h2>Range</h2>
-    <div class="fields">
-      <label class="field">From
-        <input data-key="range_from" type="text" spellcheck="false" placeholder="start">
-      </label>
-      <label class="field">To
-        <input data-key="range_to" type="text" spellcheck="false" placeholder="end">
-      </label>
-      <button class="x" id="clearSel" type="button" aria-label="Clear range" data-tip="Clear range (Esc)" hidden>&times;</button>
+  <section class="card timing">
+    <h2>Timing</h2>
+    <div class="rows">
+      <div class="row">
+        <span>Range</span>
+        <label><input data-key="range_from" type="text" spellcheck="false" placeholder="start" aria-label="Range start"></label>
+        <div class="end">
+          <label><input data-key="range_to" type="text" spellcheck="false" placeholder="end" aria-label="Range end"></label>
+          <button class="x" id="clearSel" type="button" aria-label="Clear range" data-tip="Clear range (Esc)" hidden>&times;</button>
+        </div>
+      </div>
+      <label class="row"><span>Every</span><input data-key="every" type="number" min="1" step="1">beats</label>
+      <label class="row" data-tip="Extra markers inside each beat"><span>Split</span><input data-key="subdivide" type="number" min="1" step="1">parts</label>
+      <label class="row" data-tip="Move all markers, negative = earlier"><span>Shift</span><input data-key="offset_frames" type="number" step="1">frames</label>
     </div>
   </section>
-
-  <section class="card">
-    <h2>Beat grid</h2>
-    <div class="fields">
-      <label class="field">Every N beats
-        <input data-key="every" type="number" min="1" step="1">
-      </label>
-      <label class="field">Split beats into
-        <input data-key="subdivide" type="number" min="1" step="1">
-      </label>
-      <label class="field">Shift all (frames)
-        <input data-key="offset_frames" type="number" step="1">
-      </label>
-      <button class="btn more" type="button" popovertarget="advanced">Advanced</button>
-    </div>
-  </section>
-  </div>
   </div>
 
   <div id="advanced" class="pop advanced" popover>

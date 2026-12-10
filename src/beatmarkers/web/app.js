@@ -1,4 +1,4 @@
-import { COLORS, DEFAULTS, FPS, LAYERS, edlText, fieldError, plan as planOf, typedTimecode } from "./plan.js";
+import { COLORS, DEFAULTS, FPS, LAYERS, edlText, fieldError, plan as planOf, rangeText, typedTimecode } from "./plan.js";
 import { SR, decodeFile, fileDelay, forgetFile, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
 import { usePicker } from "./picker.js";
 
@@ -510,9 +510,12 @@ const redoSel = () => stepHist(hist.redo, hist.undo);
 
 function setSel(a, b) {
   const lo = Math.max(0, Math.min(a, b)), hi = Math.min(dur(), Math.max(a, b));
+  const [from, to] = rangeText(cfg(), state.sel, lo, hi);
   state.sel = [lo, hi];
-  $("[data-key=range_from]").value = lo.toFixed(2);
-  $("[data-key=range_to]").value = hi.toFixed(2);
+  field("range_from").value = from;
+  field("range_to").value = to;
+  recheck();
+  save();
   planSoon();
   draw();
 }
@@ -790,6 +793,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "?") { $("#keys").togglePopover(); return; }
+  if (e.key === "Escape" && (e.defaultPrevented || $("#advanced:popover-open, #keys:popover-open, .menu:popover-open"))) return;
   if (!state.data) return;
   const zoomDir = { ArrowUp: -1, "+": -1, "=": -1, ArrowDown: 1, "-": 1 }[e.key];
   if (zoomDir) { e.preventDefault(); if (!e.repeat) startZoom(zoomDir); return; }

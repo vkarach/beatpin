@@ -54,9 +54,11 @@ export function typedTimecode(text, separator = false) {
 export function fieldError(key, cfg) {
   const text = String(cfg[key] ?? "").trim();
   if (!text) return "";
-  const fps = fpsOf(cfg), isTc = key === "place_tc" || text.split(":").length === 4;
+  const relative = key === "range_to" && text.startsWith("+");
+  const body = relative ? text.slice(1).trim() : text;
+  const fps = fpsOf(cfg), isTc = key === "place_tc" || body.split(":").length === 4;
   if (isTc) {
-    const m = TC.exec(text);
+    const m = TC.exec(body);
     if (!m) return "Use HH:MM:SS:FF, like 01:00:00:00";
     if (+m[2] > 59 || +m[3] > 59) return "Minutes and seconds go up to 59";
     if (+m[4] >= nominal(fps)) return `Frames go up to ${nominal(fps) - 1} at ${cfg.fps} fps`;
@@ -65,7 +67,10 @@ export function fieldError(key, cfg) {
   let place = 0;
   try { place = tcToFrames(cfg.place_tc || DEFAULTS.place_tc, fps); } catch {}
   let end;
-  try { end = rangeSeconds(text, place, fps); } catch { return "Use seconds, 1:30 or HH:MM:SS:FF"; }
+  try { end = relative ? spanSeconds(body, fps) : rangeSeconds(text, place, fps); } catch {
+    return "Use 90, 1:30 or HH:MM:SS:FF";
+  }
+  if (relative) return end > 0 ? "" : "Length must be more than 0";
   if (key !== "range_to") return "";
   let start = null;
   try { start = rangeSeconds(cfg.range_from ?? "", place, fps); } catch {}
@@ -127,6 +132,43 @@ function rangeSeconds(text, place, fps) {
   return parseTime(text);
 }
 
+function spanSeconds(text, fps) {
+  text = String(text).trim();
+  const sec = text.split(":").length === 4 ? tcToFrames(text, fps) / fps : parseTime(text);
+  if (sec === null) throw new Error("add a length after +");
+  return sec;
+}
+
+function rangeBounds(from, to, place, fps) {
+  const lo = rangeSeconds(from, place, fps);
+  to = String(to).trim();
+  return [lo, to.startsWith("+") ? Math.max(0, lo ?? 0) + spanSeconds(to.slice(1), fps) : rangeSeconds(to, place, fps)];
+}
+
+function formatTime(sec, like, place, fps) {
+  const parts = like.split(":").length;
+  if (parts === 4) return framesToTc(place + roundEven(sec * fps), fps);
+  const cs = Math.round(sec * 100);
+  const plain = (v) => String(v / 100);
+  if (like && parts === 1) return plain(cs);
+  const pad = (v) => (v < 1000 ? "0" : "") + plain(v);
+  const min = Math.floor(cs / 6000), rest = pad(cs % 6000);
+  return parts === 3 ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}:${rest}` : `${min}:${rest}`;
+}
+
+export function rangeText(cfg, old, lo, hi) {
+  const fps = fpsOf(cfg);
+  let place = 0;
+  try { place = tcToFrames(cfg.place_tc || DEFAULTS.place_tc, fps); } catch {}
+  const from = String(cfg.range_from ?? "").trim(), to = String(cfg.range_to ?? "").trim();
+  const same = (i, v) => !!old && Math.abs(old[i] - v) < 0.005;
+  const start = same(0, lo) ? from : formatTime(lo, from || to.replace("+", ""), place, fps);
+  if (to.startsWith("+")) {
+    return [start, same(0, lo) && same(1, hi) ? to : "+" + formatTime(hi - lo, to.slice(1).trim() || "0", 0, fps)];
+  }
+  return [start, same(1, hi) ? to : formatTime(hi, to || from, place, fps)];
+}
+
 export function thinBeats(times, every = 1, phase = 0, subdivide = 1) {
   const out = [];
   times.forEach((t, i) => {
@@ -184,7 +226,7 @@ export function plan(cfgIn, data) {
   const fps = fpsOf(cfg);
   const place = tcToFrames(cfg.place_tc, fps);
   const dur = data.duration;
-  const lo0 = rangeSeconds(cfg.range_from, place, fps), hi0 = rangeSeconds(cfg.range_to, place, fps);
+  const [lo0, hi0] = rangeBounds(cfg.range_from, cfg.range_to, place, fps);
   const lo = lo0 === null ? 0 : Math.max(0, lo0);
   const hi = hi0 === null ? dur : Math.min(dur, hi0);
   if (hi <= lo) throw new Error("range end must be after range start");
