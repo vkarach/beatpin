@@ -1,5 +1,6 @@
 import { COLORS, DEFAULTS, FPS, LAYERS, edlText, fieldError, plan as planOf, typedTimecode } from "./plan.js";
 import { SR, decodeFile, fileDelay, forgetFile, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
+import { usePicker } from "./picker.js";
 
 const $ = (s) => document.querySelector(s);
 const ANALYSIS_KEYS = new Set(["bpm", "tightness", "sensitivity"]);
@@ -908,8 +909,15 @@ async function init() {
     draw();
   });
   try { state.info = await (await fetch("/api/info")).json(); } catch { state.info = { layers: ["beats", "offbeats", "onsets"] }; }
-  for (const f of Object.keys(FPS)) $("#fps").add(new Option(f, f));
-  for (const sel of document.querySelectorAll(".colorsel")) for (const c of COLORS) sel.add(new Option(c, c));
+  for (const f of Object.keys(FPS).sort((a, b) => a - b)) $("#fps").add(new Option(f, f));
+  for (const sel of document.querySelectorAll(".colorsel")) {
+    for (const c of COLORS) {
+      const o = new Option(c, c);
+      o.dataset.swatch = MARKER_COLORS[c];
+      sel.add(o);
+    }
+  }
+  document.querySelectorAll("select").forEach(usePicker);
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("bm.cfg") || "{}"); } catch { saved = {}; }
   const vals = { ...DEFAULTS, ...saved };

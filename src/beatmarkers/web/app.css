@@ -252,11 +252,13 @@ input[type="file"]::file-selector-button:hover { border-color: var(--ink-muted);
 .icon[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .icon.play { color: var(--accent); }
 .play[data-playing="false"] .i-pause, .play[data-playing="true"] .i-play { display: none; }
-.seg { display: inline-flex; }
-.seg .icon { border-radius: 0; margin-left: -1px; }
-.seg .icon:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
-.seg .icon:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-.seg .icon:hover { position: relative; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); }
+.seg .icon { height: calc(2.25rem - 2px); border: 0; border-radius: 0; }
+.seg .icon + .icon { border-left: 1px solid var(--border); }
+.seg .icon:first-child { border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px); }
+.seg .icon:last-child { border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0; }
+.seg .icon:hover { background: color-mix(in srgb, var(--ink) 10%, var(--surface)); }
+.seg .icon:focus-visible { outline-offset: -2px; }
 
 .keys { inset: 4.5rem max(1.5rem, calc((100vw - 76rem) / 2 + 1.5rem)) auto auto; }
 .advanced { inset: auto max(1.5rem, calc((100vw - 76rem) / 2 + 1.5rem)) 4.75rem auto; width: min(29rem, calc(100vw - 3rem)); }
@@ -283,6 +285,27 @@ input[type="file"]::file-selector-button:hover { border-color: var(--ink-muted);
 .keys dl { display: grid; grid-template-columns: auto auto; gap: 0.3rem 1.25rem; margin: 0; }
 .keys dt { font-weight: 600; }
 .keys dd { margin: 0; color: var(--ink-muted); }
+
+.menu { position: fixed; inset: auto; padding: 0.25rem; overflow-y: auto; scrollbar-width: thin; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.menu.scrolls { padding-right: 0.6rem; }
+.menu:popover-open { display: flex; flex-direction: column; }
+.menu button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.35rem 0.75rem 0.35rem 0.5rem;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:focus { outline: 0; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.menu button[aria-selected="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, var(--surface)); }
+.menu i { width: 0.7rem; height: 0.7rem; border-radius: 50%; }
 
 @media (prefers-reduced-motion: reduce) {
   .icon, .pop { transition: none; }
