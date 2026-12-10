@@ -2,6 +2,7 @@
 name = "beatmarkers"
 version = "0.1.0"
 description = "Beat detection to DaVinci Resolve timeline markers"
+license = "Apache-2.0"
 requires-python = ">=3.11,<3.13"
 dependencies = ["numpy", "librosa"]
 

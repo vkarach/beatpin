@@ -104,3 +104,7 @@ uv run python -m beatmarkers.server
 ```
 
 Host it yourself with `python -m beatmarkers.server --serve --port N`; the systemd unit and web server config are in [`deploy/`](deploy/). A push to `main` runs the tests and deploys.
+
+## License
+
+[Apache-2.0](LICENSE)
