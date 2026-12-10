@@ -1,5 +1,5 @@
 import { COLORS, DEFAULTS, FPS, LAYERS, edlText, fieldError, plan as planOf, rangeText, typedTimecode } from "./plan.js";
-import { SR, decodeFile, fileDelay, forgetFile, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
+import { SR, decodeFile, fileDelay, forgetFile, peakBetween, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
 import { usePicker } from "./picker.js";
 
 const $ = (s) => document.querySelector(s);
@@ -342,18 +342,7 @@ function draw() {
   }
   const wv = state.data.wave, mid = H / 2 + 6, half = (H / 2 - 22) * reveal;
   const pk = wv.peak, env = new Float32Array(Math.ceil(W) + 1);
-  for (let x = 0; x < env.length; x++) {
-    const p0 = tx(x) * wv.rate, p1 = tx(x + 1) * wv.rate;
-    if (p1 - p0 >= 1) {
-      let m = 0;
-      for (let i = Math.max(0, Math.floor(p0)); i <= Math.min(pk.length - 1, Math.ceil(p1)); i++) if (pk[i] > m) m = pk[i];
-      env[x] = m / 255;
-    } else {
-      const c = (p0 + p1) / 2 - 0.5, i = Math.floor(c), f = c - i;
-      const at = (k) => (k >= 0 && k < pk.length ? pk[k] : 0);
-      env[x] = (at(i) * (1 - f) + at(i + 1) * f) / 255;
-    }
-  }
+  for (let x = 0; x < env.length; x++) env[x] = peakBetween(pk, tx(x) * wv.rate, tx(x + 1) * wv.rate);
   const wavePath = () => {
     ctx.beginPath();
     ctx.moveTo(0, mid - env[0] * half);
@@ -388,11 +377,10 @@ function draw() {
   const f = markF * markF * (3 - 2 * markF);
   const len = 12 + (H - 34) * f;
   const lw = Math.max(1, Math.round(dpr)) / dpr;
-  ctx.globalAlpha = 0.6 + 0.25 * f;
-  ctx.globalAlpha = 0.6 + 0.25 * f;
+  ctx.globalAlpha = Math.min(1, colors.markAlpha + 0.25 * f);
   if (state.summary) {
     for (const [l, v] of Object.entries(state.summary.layers)) {
-      ctx.fillStyle = layerColor(l);
+      ctx.fillStyle = "color-mix(in srgb, " + layerColor(l) + " " + colors.markKeep + ", black)";
       for (const t of v.times) if (t >= v0 && t <= v1) ctx.fillRect(Math.round(px(t) * dpr) / dpr, H - len, lw, len);
     }
   }
@@ -896,7 +884,7 @@ function readColors() {
     raised: "color-mix(in srgb, " + v("--accent") + " 16%, " + v("--surface") + ")",
     light: v("--accent"), wave: v("--wave"), sub: v("--ink-muted"),
     accent: v("--accent"), deep: v("--ink"), text: v("--ink"), border: v("--border"),
-    mark: "color-mix(in srgb, " + v("--ink") + " 34%, transparent)",
+    markKeep: v("--mark-keep"), markAlpha: +v("--mark-alpha"),
   };
 }
 

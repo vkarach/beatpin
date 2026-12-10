@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, clean, edlText, framesToTc, parseTime, plan, planMarkers, readMarkerFrames, tcToFrames, thinBeats, toTimelineFrames, formatMarkers, fieldError, rangeText, typedTimecode } from "../../src/beatmarkers/web/plan.js";
-import { resolveDelay, wave, SR } from "../../src/beatmarkers/web/audio.js";
+import { peakBetween, resolveDelay, wave, SR } from "../../src/beatmarkers/web/audio.js";
 
 const data = () => ({
   layers: { beats: Array.from({ length: 20 }, (_, i) => i * 0.5), bass: [0, 0.25, 0.75, 1.25], offbeats: [0.25, 0.7, 0.9], onsets: [0, 0.35] },
@@ -178,4 +178,11 @@ test("moving the range keeps the typed format", () => {
   assert.deepEqual(rangeText(cfg("1:00", "+15"), [60, 75], 62, 75), ["1:02", "+13"]);
   assert.deepEqual(rangeText(cfg("0:01:00", ""), [60, 90], 61, 90), ["0:01:01", ""]);
   assert.deepEqual(rangeText(cfg("01:00:10:00", "01:00:20:00"), [10, 20], 12, 20), ["01:00:12:00", "01:00:20:00"]);
+});
+
+test("waveform shape does not jump between zoom steps", () => {
+  const pk = Uint8Array.from({ length: 400 }, (_, i) => (i * 97) % 256);
+  for (let p = 0; p < 300; p += 1.37) {
+    assert.ok(Math.abs(peakBetween(pk, p, p + 0.999) - peakBetween(pk, p, p + 1.001)) < 0.01);
+  }
 });

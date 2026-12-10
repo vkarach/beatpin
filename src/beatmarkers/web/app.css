@@ -5,8 +5,10 @@
   --accent: #ad324a;
   --on-accent: #fbfaf8;
   --border: #e0d7d5;
-  --wash: color-mix(in srgb, var(--ink) 4%, var(--surface));
-  --wave: color-mix(in srgb, var(--ink-muted) 55%, var(--surface));
+  --wash: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  --wave: color-mix(in srgb, #b55f6c 65%, var(--surface));
+  --mark-keep: 65%;
+  --mark-alpha: 1;
   --error: #b3261e;
   --radius: 0.375rem;
   color-scheme: light dark;
@@ -23,6 +25,9 @@
     --on-accent: #171011;
     --border: #3a2a2c;
     --error: #ffb4be;
+    --wave: color-mix(in srgb, #b55f6c 55%, var(--surface));
+    --mark-keep: 100%;
+    --mark-alpha: 0.6;
   }
 }
 
@@ -35,6 +40,9 @@
   --on-accent: #171011;
   --border: #3a2a2c;
   --error: #ffb4be;
+  --wave: color-mix(in srgb, #b55f6c 55%, var(--surface));
+  --mark-keep: 100%;
+  --mark-alpha: 0.6;
 }
 
 :root[data-theme="light"] { color-scheme: light; }

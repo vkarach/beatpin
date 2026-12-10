@@ -36,6 +36,16 @@ export function wave(y) {
   return { rate: SR / WAVE_BIN, peak };
 }
 
+// one formula at every zoom, so the shape never jumps between zoom steps
+export function peakBetween(pk, p0, p1) {
+  const at = (k) => (k >= 0 && k < pk.length ? pk[k] : 0);
+  const lerp = (c) => { const i = Math.floor(c); return at(i) + (at(i + 1) - at(i)) * (c - i); };
+  const a = p0 - 0.5, b = p1 - 0.5;
+  let m = Math.max(lerp(a), lerp(b));
+  for (let i = Math.max(0, Math.ceil(a)), end = Math.min(pk.length - 1, Math.floor(b)); i <= end; i++) if (pk[i] > m) m = pk[i];
+  return m / 255;
+}
+
 function frameHeader(bytes, at) {
   if (bytes[at] !== 0xff || (bytes[at + 1] & 0xe0) !== 0xe0) return null;
   const version = (bytes[at + 1] >> 3) & 3, layer = (bytes[at + 1] >> 1) & 3, rate = (bytes[at + 2] >> 2) & 3;
