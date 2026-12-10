@@ -95,8 +95,8 @@ h1, .file { align-self: baseline; }
 .side { display: grid; align-content: start; gap: 1rem; }
 
 .fields { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; }
-.field.inline > select { width: 4.75rem; height: 2.5rem; padding: 0 0.5rem; font-size: 1rem; }
-.field.inline > input { width: 7.5rem; height: 2.5rem; padding: 0 0.7rem; font-size: 1rem; }
+.field.inline > select { width: 4.5rem; height: 2.5rem; padding: 0 0.5rem; font-size: 1rem; }
+.field.inline > input { width: 6.75rem; height: 2.5rem; padding: 0 0.6rem; font-size: 1rem; font-variant-numeric: tabular-nums; }
 #logo { cursor: pointer; user-select: none; transform-origin: left center; }
 .volume { display: flex; align-items: center; }
 .vol { appearance: none; width: 0; height: 1.25rem; margin: 0; opacity: 0; background: transparent; cursor: pointer; transition: width 0.2s, margin 0.2s, opacity 0.2s; }
@@ -114,10 +114,31 @@ h1, .file { align-self: baseline; }
 .fields > .x { height: 2.75rem; align-self: end; }
 .fields.center > .x { height: auto; }
 .field { display: grid; gap: 0.35rem; color: var(--ink-muted); font-size: 0.85rem; }
-.field > input, .field > select { width: 8rem; height: 2.75rem; }
+.field > input, .field > select { width: 7rem; height: 2.75rem; font-variant-numeric: tabular-nums; }
+.field > input[type=number] { width: 4.5rem; }
+label { position: relative; }
+input[aria-invalid="true"] { border-color: var(--error) !important; }
+.err {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 6;
+  padding: 0.3rem 0.6rem;
+  background: var(--surface);
+  color: var(--error);
+  border: 1px solid var(--error);
+  border-radius: var(--radius);
+  font-size: 0.8rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: opacity 0.15s;
+}
+@starting-style { .err { opacity: 0; } }
+header .err { left: auto; right: 0; }
+header [data-tip]:has([aria-invalid="true"])::after { content: none; }
 .field.name > input { width: 14rem; }
 .layers { display: grid; gap: 0.5rem; }
-.layer { display: grid; grid-template-columns: 7.5rem 0.9rem 8rem minmax(10rem, 14rem); gap: 0.75rem; align-items: center; }
+.layer { display: grid; grid-template-columns: 7.5rem 0.9rem 7rem 11rem; gap: 0.75rem; align-items: center; }
 .layer .sw { width: 0.9rem; height: 0.9rem; border-radius: 50%; background: var(--sw, var(--border)); transition: opacity 0.15s; }
 .layer:not(:has(input[type=checkbox]:checked)) :is(.sw, select, input[type=text]) { opacity: 0.45; }
 .layer select, .layer input[type=text] { height: 2.5rem; padding: 0 0.6rem; }

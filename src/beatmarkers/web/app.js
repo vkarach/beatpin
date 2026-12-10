@@ -1,4 +1,4 @@
-import { COLORS, DEFAULTS, FPS, LAYERS, edlText, plan as planOf } from "./plan.js";
+import { COLORS, DEFAULTS, FPS, LAYERS, edlText, fieldError, plan as planOf, typedTimecode } from "./plan.js";
 import { SR, decodeFile, fileDelay, forgetFile, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
 
 const $ = (s) => document.querySelector(s);
@@ -131,7 +131,50 @@ async function analyze() {
   }
 }
 
+const TEXT_CHECKS = ["place_tc", "range_from", "range_to"];
+const field = (k) => $("[data-key=" + k + "]");
+
+function errorOf(el) {
+  if (el.type !== "number") return fieldError(el.dataset.key, cfg());
+  const v = el.validity;
+  if (v.badInput) return "Enter a number";
+  if (v.rangeUnderflow) return "Minimum is " + el.min;
+  if (v.rangeOverflow) return "Maximum is " + el.max;
+  return "";
+}
+
+function check(el) {
+  const text = errorOf(el), label = el.closest("label");
+  let box = label.querySelector(".err");
+  el.setAttribute("aria-invalid", !!text);
+  if (!text) { box?.remove(); return; }
+  if (!box) {
+    box = document.createElement("span");
+    box.className = "err";
+    box.setAttribute("role", "alert");
+    label.append(box);
+  }
+  box.textContent = text;
+}
+
+const recheck = () => {
+  for (const el of inputs) if (el.getAttribute("aria-invalid") === "true") check(el);
+};
+
+function maskTimecode(e) {
+  const el = e.target, end = el.selectionStart === el.value.length;
+  if (e.inputType === "insertFromPaste" && /^\d{1,2}([:;.]\d{1,2}){3}$/.test(el.value.trim())) {
+    el.value = el.value.trim().split(/\D/).map((p) => p.padStart(2, "0")).join(":");
+    return;
+  }
+  const before = el.value.slice(0, el.selectionStart).replace(/\D/g, "").length;
+  el.value = typedTimecode(el.value, end && /^[:;., ]$/.test(e.data ?? ""));
+  const caret = end ? el.value.length : before + Math.floor(Math.max(0, before - 1) / 2);
+  el.setSelectionRange(caret, caret);
+}
+
 function plan() {
+  recheck();
   if (!state.data) return;
   try {
     const { summary: s } = planOf(cfg(), state.data);
@@ -815,8 +858,16 @@ function save() {
   localStorage.setItem("bm.file", JSON.stringify({ name: state.name, playhead: state.playhead, view: state.view }));
 }
 
+field("place_tc").addEventListener("input", maskTimecode);
+for (const el of inputs) {
+  if (el.type === "number" || TEXT_CHECKS.includes(el.dataset.key)) el.addEventListener("change", () => check(el));
+}
+field("place_tc").addEventListener("input", (e) => { if (e.target.value.length === 11) check(e.target); });
+$("#fps").addEventListener("change", () => check(field("place_tc")));
+
 for (const el of inputs) {
   el.addEventListener("input", () => {
+    if (el.getAttribute("aria-invalid") === "true") check(el);
     save();
     const k = el.dataset.key;
     const missing = k.startsWith("use_") && el.checked && state.data && !(k.slice(4) in state.data.layers);
@@ -868,6 +919,7 @@ async function init() {
     if (el.type === "checkbox") el.checked = !!v;
     else el.value = v;
   }
+  for (const k of TEXT_CHECKS) check(field(k));
   for (const row of document.querySelectorAll(".layer")) {
     if (state.info.layers.includes(row.dataset.layer)) continue;
     row.hidden = true;

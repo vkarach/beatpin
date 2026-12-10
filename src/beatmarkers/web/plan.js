@@ -44,6 +44,34 @@ export function tcToFrames(tc, fps) {
   return ((h * 60 + mi) * 60 + s) * n + f;
 }
 
+export function typedTimecode(text, separator = false) {
+  let digits = text.replace(/\D/g, "");
+  if (separator && digits.length % 2) digits = digits.slice(0, -1) + "0" + digits.slice(-1);
+  const out = digits.slice(0, 8).match(/\d{1,2}/g)?.join(":") ?? "";
+  return separator && out && digits.length < 8 ? out + ":" : out;
+}
+
+export function fieldError(key, cfg) {
+  const text = String(cfg[key] ?? "").trim();
+  if (!text) return "";
+  const fps = fpsOf(cfg), isTc = key === "place_tc" || text.split(":").length === 4;
+  if (isTc) {
+    const m = TC.exec(text);
+    if (!m) return "Use HH:MM:SS:FF, like 01:00:00:00";
+    if (+m[2] > 59 || +m[3] > 59) return "Minutes and seconds go up to 59";
+    if (+m[4] >= nominal(fps)) return `Frames go up to ${nominal(fps) - 1} at ${cfg.fps} fps`;
+    if (key === "place_tc") return "";
+  }
+  let place = 0;
+  try { place = tcToFrames(cfg.place_tc || DEFAULTS.place_tc, fps); } catch {}
+  let end;
+  try { end = rangeSeconds(text, place, fps); } catch { return "Use seconds, 1:30 or HH:MM:SS:FF"; }
+  if (key !== "range_to") return "";
+  let start = null;
+  try { start = rangeSeconds(cfg.range_from ?? "", place, fps); } catch {}
+  return start !== null && end <= start ? "End must be after the start" : "";
+}
+
 export function framesToTc(frames, fps) {
   const n = nominal(fps);
   const total = Math.trunc(frames);

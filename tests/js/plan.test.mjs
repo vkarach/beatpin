@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, clean, edlText, framesToTc, parseTime, plan, planMarkers, readMarkerFrames, tcToFrames, thinBeats, toTimelineFrames, formatMarkers } from "../../src/beatmarkers/web/plan.js";
+import { DEFAULTS, clean, edlText, framesToTc, parseTime, plan, planMarkers, readMarkerFrames, tcToFrames, thinBeats, toTimelineFrames, formatMarkers, fieldError, typedTimecode } from "../../src/beatmarkers/web/plan.js";
 import { resolveDelay, wave, SR } from "../../src/beatmarkers/web/audio.js";
 
 const data = () => ({
@@ -145,4 +145,20 @@ test("resolveDelay reads the LAME header of a 44.1 kHz stereo mp3", () => {
   head[156 + 22] = 0x10;
   assert.ok(Math.abs(resolveDelay(head) - (2 * (0x231 + 529)) / 44100) < 1e-9);
   assert.equal(resolveDelay(new Uint8Array(512)), 0);
+});
+
+test("typed timecode gets colons", () => {
+  assert.equal(typedTimecode("123213"), "12:32:13");
+  assert.equal(typedTimecode("01000000999"), "01:00:00:00");
+  assert.equal(typedTimecode("1", true), "01:");
+  assert.equal(typedTimecode("01:0"), "01:0");
+});
+
+test("field errors explain what is wrong", () => {
+  const cfg = { fps: "25", place_tc: "01:00:00:00", range_from: "", range_to: "" };
+  assert.equal(fieldError("place_tc", cfg), "");
+  assert.match(fieldError("place_tc", { ...cfg, place_tc: "12:32:13" }), /HH:MM:SS:FF/);
+  assert.match(fieldError("place_tc", { ...cfg, place_tc: "01:00:00:30" }), /Frames go up to 24/);
+  assert.match(fieldError("range_from", { ...cfg, range_from: "abc" }), /Use seconds/);
+  assert.match(fieldError("range_to", { ...cfg, range_from: "1:00", range_to: "30" }), /after the start/);
 });
