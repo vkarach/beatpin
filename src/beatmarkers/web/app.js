@@ -1,5 +1,5 @@
 import { COLORS, DEFAULTS, FPS, LAYERS, edlText, plan as planOf } from "./plan.js";
-import { SR, decodeFile, fileDelay, forgetFile, saveFile, savedFile, toPcm16, wave } from "./audio.js";
+import { SR, decodeFile, fileDelay, forgetFile, saveFile, saveResult, savedFile, savedResult, toPcm16, wave } from "./audio.js";
 
 const $ = (s) => document.querySelector(s);
 const ANALYSIS_KEYS = new Set(["bpm", "tightness", "sensitivity"]);
@@ -77,6 +77,7 @@ function summaryText(s) {
 }
 
 async function upload() {
+  state.local.pcm ||= toPcm16(await decodeFile(state.file));
   const up = await fetch("/api/upload", { method: "POST", body: state.local.pcm });
   const j = await up.json();
   if (!up.ok) throw new Error(j.error);
@@ -98,21 +99,33 @@ async function detect(c) {
   }
 }
 
+const paramsOf = (c) => JSON.stringify([...ANALYSIS_KEYS].map((k) => String(c[k])));
+
+function show(d) {
+  const { duration, wave: w, delay } = state.local;
+  state.data = { layers: d.layers, tempo: d.tempo, duration, wave: w, resolve_delay: delay };
+  if (state.resetView) { state.view = [0, duration]; state.resetView = false; }
+  $("#generate").disabled = false;
+  plan();
+}
+
 let aSeq = 0;
 async function analyze() {
   if (!state.local) return;
   const seq = ++aSeq;
   setStatus("Analyzing...", "busy");
   try {
-    const d = await detect(cfg());
+    const c = cfg();
+    const d = await detect(c);
     if (seq !== aSeq) return;
     const first = !state.data;
-    const { duration, wave: w, delay } = state.local;
-    state.data = { layers: d.layers, tempo: d.tempo, duration, wave: w, resolve_delay: delay };
-    if (state.resetView) { state.view = [0, duration]; state.resetView = false; }
     if (first) revealWave();
-    $("#generate").disabled = false;
-    plan();
+    show(d);
+    const { duration, wave: w, delay } = state.local;
+    saveResult({
+      version: state.info.version, name: state.name, size: state.file.size, id: state.id, params: paramsOf(c),
+      local: { duration, wave: w, delay }, layers: d.layers, tempo: d.tempo,
+    });
   } catch (e) {
     if (seq === aSeq) setStatus(e.message, "error");
   }
@@ -157,11 +170,31 @@ async function loadFile(file, restore) {
   hist.redo = [];
   state.playhead = 0;
   state.resetView = true;
-  $("[data-key=range_from]").value = "";
-  $("[data-key=range_to]").value = "";
+  if (!restore) {
+    $("[data-key=range_from]").value = "";
+    $("[data-key=range_to]").value = "";
+  }
   $("#generate").disabled = true;
   draw();
+  const place = () => {
+    if (!restore) return;
+    state.playhead = restore.playhead || 0;
+    if (restore.view && restore.view[1] > restore.view[0]) { state.view = restore.view; state.resetView = false; }
+  };
   try {
+    const hit = restore && await savedResult();
+    if (seq !== loadSeq) return;
+    if (hit && hit.version === state.info.version && hit.name === file.name && hit.size === file.size) {
+      state.local = { ...hit.local };
+      state.id = hit.id;
+      state.file = file;
+      audio.src = URL.createObjectURL(file);
+      place();
+      const c = cfg();
+      if (hit.params === paramsOf(c) && LAYERS.every((l) => !c["use_" + l] || l in hit.layers)) show(hit);
+      else analyze();
+      return;
+    }
     const [y, delay] = await Promise.all([decodeFile(file), fileDelay(file)]);
     if (seq !== loadSeq) return;
     state.local = { duration: y.length / SR, wave: wave(y), delay, pcm: toPcm16(y) };
@@ -171,10 +204,7 @@ async function loadFile(file, restore) {
     await upload();
     if (seq !== loadSeq) return;
     saveFile(file);
-    if (restore) {
-      state.playhead = restore.playhead || 0;
-      if (restore.view && restore.view[1] > restore.view[0]) { state.view = restore.view; state.resetView = false; }
-    }
+    place();
     analyze();
   } catch (e) {
     if (seq === loadSeq) setStatus(e.message, "error");

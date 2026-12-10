@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/info":
-            return self.send_json({"layers": analyzer.available_layers()})
+            return self.send_json({"layers": analyzer.available_layers(), "version": analyzer.CACHE_VERSION})
         name = "index.html" if path == "/" else path.lstrip("/")
         f = (WEB / name).resolve()
         if WEB.resolve() not in f.parents and f != WEB.resolve() or not f.is_file():

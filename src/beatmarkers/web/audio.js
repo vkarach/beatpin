@@ -88,6 +88,11 @@ async function tx(mode, fn) {
   });
 }
 
-export const saveFile = (file) => tx("readwrite", (s) => s.put(file, "current")).catch(() => {});
-export const forgetFile = () => tx("readwrite", (s) => s.delete("current")).catch(() => {});
-export const savedFile = () => tx("readonly", (s) => s.get("current")).catch(() => null);
+const put = (key, value) => tx("readwrite", (s) => s.put(value, key)).catch(() => {});
+const get = (key) => tx("readonly", (s) => s.get(key)).catch(() => null);
+
+export const saveFile = (file) => put("current", file);
+export const savedFile = () => get("current");
+export const saveResult = (result) => put("result", result);
+export const savedResult = () => get("result");
+export const forgetFile = () => tx("readwrite", (s) => { s.delete("current"); s.delete("result"); }).catch(() => {});

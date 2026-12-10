@@ -22,7 +22,9 @@ def cache_dir():
 
 def cache_key(path, params):
     st = os.stat(path)
-    raw = json.dumps([CACHE_VERSION, str(path), st.st_size, int(st.st_mtime), params], sort_keys=True)
+    # uploads are named by content hash and get touched to delay the sweep
+    stamp = None if Path(path).parent.name == "uploads" else int(st.st_mtime)
+    raw = json.dumps([CACHE_VERSION, str(path), st.st_size, stamp, params], sort_keys=True)
     return hashlib.sha1(raw.encode()).hexdigest()
 
 

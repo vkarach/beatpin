@@ -96,3 +96,12 @@ def test_sweep_removes_only_old_files(tmp_path, monkeypatch):
     os.utime(old, (stale, stale))
     server.sweep()
     assert not old.exists() and new.exists()
+
+
+def test_cache_key_survives_reupload_touch(tmp_path):
+    f = tmp_path / "uploads" / "abc.pcm"
+    f.parent.mkdir()
+    f.write_bytes(b"\0\0")
+    before = server.analyzer.cache_key(f, {})
+    os.utime(f, (1, 1))
+    assert server.analyzer.cache_key(f, {}) == before
