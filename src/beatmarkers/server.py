@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -16,8 +17,61 @@ PORT = 8765
 IDLE_EXIT_SEC = 25
 MAX_UPLOAD = None
 SERVE_MAX_UPLOAD = 64 * 1024 * 1024
+MAX_JSON = 64 * 1024
+MAX_STORE = None
+SERVE_MAX_STORE = 2 * 1024 * 1024 * 1024
 KEEP_SEC = 24 * 3600
+SLOT_WAIT_SEC = 60
+RATE_WINDOW_SEC = 600
+RATE_PER_IP = {"/api/upload": 30, "/api/source": 30, "/api/analyze": 120}
 ANALYSIS_SLOTS = threading.BoundedSemaphore(2)
+STORE_LOCK = threading.Lock()
+
+
+class TooMany(Exception):
+    pass
+
+
+class RateLimit:
+    def __init__(self):
+        self.events = {}
+        self.lock = threading.Lock()
+
+    def hit(self, ip, path, now=None):
+        limit = RATE_PER_IP.get(path)
+        if limit is None:
+            return
+        now = now or time.time()
+        with self.lock:
+            for key in [k for k, v in self.events.items() if v[-1] <= now - RATE_WINDOW_SEC]:
+                del self.events[key]
+            seen = self.events.setdefault((ip, path), deque())
+            while seen and seen[0] <= now - RATE_WINDOW_SEC:
+                seen.popleft()
+            if len(seen) >= limit:
+                raise TooMany("too many requests, try again in a few minutes")
+            seen.append(now)
+
+
+RATE = RateLimit()
+
+
+def make_room(incoming):
+    files = []
+    for sub in ("uploads", "cache"):
+        for f in (analyzer.cache_dir().parent / sub).rglob("*"):
+            try:
+                st = f.stat()
+            except FileNotFoundError:
+                continue
+            if f.is_file() and not f.name.startswith("tmp"):
+                files.append((st.st_mtime, st.st_size, f))
+    total = sum(size for _, size, _ in files) + incoming
+    for _, size, f in sorted(files, key=lambda item: item[0]):
+        if total <= MAX_STORE:
+            return
+        f.unlink(missing_ok=True)
+        total -= size
 
 
 def uploads_dir():
@@ -48,9 +102,13 @@ def number(cfg, key, default):
 def analyze_cfg(cfg):
     wanted = cfg.get("layers") or []
     layers = [name for name in analyzer.available_layers() if name in wanted]
-    with ANALYSIS_SLOTS:
+    if not ANALYSIS_SLOTS.acquire(timeout=SLOT_WAIT_SEC):
+        raise TooMany("the server is busy, try again in a minute")
+    try:
         return analyzer.run(str(audio_path(cfg.get("id"))), layers, number(cfg, "bpm", 0.0) or None,
                             number(cfg, "tightness", 100.0), number(cfg, "sensitivity", 0.5))
+    finally:
+        ANALYSIS_SLOTS.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -65,6 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -73,6 +132,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def body_json(self):
         n = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= n <= MAX_JSON:
+            self.close_connection = True
+            raise ValueError("request is too large")
         return json.loads(self.rfile.read(n) or b"{}")
 
     def do_GET(self):
@@ -90,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         query = parse_qs(url.query)
         try:
+            if MAX_STORE:
+                RATE.hit(self.headers.get("X-Forwarded-For") or self.client_address[0], url.path)
             if url.path == "/api/ping":
                 Handler.last_ping[0] = time.time()
                 return self.send_json({"ok": True})
@@ -103,6 +167,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/analyze":
                 return self.send_json(analyze_cfg(self.body_json()))
             self.send_json({"error": "unknown endpoint"}, 404)
+        except TooMany as e:
+            self.close_connection = True
+            self.send_json({"error": str(e)}, 429)
         except (ValueError, RuntimeError) as e:
             self.send_json({"error": str(e)}, 400)
         except Exception as e:
@@ -114,6 +181,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             raise ValueError("empty file" if n <= 0 else "file is too large (max %d MB)" % (MAX_UPLOAD >> 20))
         h, tmp = hashlib.sha1(), uploads_dir() / ("tmp%d%s" % (threading.get_ident(), ext))
+        if MAX_STORE:
+            with STORE_LOCK:
+                make_room(n)
         left = n
         with open(tmp, "wb") as f:
             while left:
@@ -164,8 +234,9 @@ def janitor():
 def main(argv=None):
     argv = argv or []
     if "--serve" in argv:
-        global MAX_UPLOAD
-        MAX_UPLOAD = SERVE_MAX_UPLOAD
+        global MAX_UPLOAD, MAX_STORE
+        MAX_UPLOAD, MAX_STORE = SERVE_MAX_UPLOAD, SERVE_MAX_STORE
+        Handler.timeout = 120
         port = int(argv[argv.index("--port") + 1]) if "--port" in argv else PORT
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         threading.Thread(target=janitor, daemon=True).start()

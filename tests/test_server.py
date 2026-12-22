@@ -105,3 +105,38 @@ def test_cache_key_survives_reupload_touch(tmp_path):
     before = server.analyzer.cache_key(f, {})
     os.utime(f, (1, 1))
     assert server.analyzer.cache_key(f, {}) == before
+
+
+def test_rate_limit_is_per_ip_and_expires(monkeypatch):
+    monkeypatch.setitem(server.RATE_PER_IP, "/api/upload", 2)
+    rate = server.RateLimit()
+    rate.hit("a", "/api/upload", 1000)
+    rate.hit("a", "/api/upload", 1001)
+    with pytest.raises(server.TooMany):
+        rate.hit("a", "/api/upload", 1002)
+    rate.hit("b", "/api/upload", 1002)
+    rate.hit("a", "/api/upload", 1002 + server.RATE_WINDOW_SEC)
+
+
+def test_served_mode_answers_429(base, monkeypatch):
+    monkeypatch.setattr(server, "MAX_STORE", 1 << 20)
+    monkeypatch.setattr(server, "RATE", server.RateLimit())
+    monkeypatch.setitem(server.RATE_PER_IP, "/api/upload", 1)
+    assert post(base + "/api/upload", b"x", "application/octet-stream")[0] == 200
+    assert post(base + "/api/upload", b"y", "application/octet-stream")[0] == 429
+
+
+def test_store_drops_oldest_files_first(base, monkeypatch):
+    monkeypatch.setattr(server, "MAX_STORE", 25)
+    monkeypatch.setattr(server, "RATE", server.RateLimit())
+    ids = []
+    for k, body in enumerate((b"a" * 10, b"b" * 10)):
+        ids.append(post(base + "/api/upload", body, "application/octet-stream")[1]["id"])
+        os.utime(server.uploads_dir() / (ids[-1] + ".pcm"), (1000 + k, 1000 + k))
+    post(base + "/api/upload", b"c" * 10, "application/octet-stream")
+    assert not (server.uploads_dir() / (ids[0] + ".pcm")).exists()
+    assert (server.uploads_dir() / (ids[1] + ".pcm")).exists()
+
+
+def test_json_body_is_capped(base):
+    assert post(base + "/api/analyze", {"id": "x" * server.MAX_JSON})[0] == 400
