@@ -337,6 +337,13 @@ footer {
   padding: 0.7rem max(1.5rem, calc((100% - 76rem) / 2 + 1.5rem));
 }
 footer p { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink-muted); }
+.legal { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; font-size: 0.85rem; }
+.legal a { color: var(--ink-muted); }
+.legal a:hover { color: var(--ink); }
+@media (max-width: 40rem) {
+  footer { flex-wrap: wrap; }
+  .legal { order: 1; flex-basis: 100%; }
+}
 footer p.error { color: var(--error); }
 footer p.busy::before {
   content: "";
