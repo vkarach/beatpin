@@ -28,10 +28,4 @@ jobs:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          script: |
-            set -e
-            export XDG_RUNTIME_DIR=/run/user/$(id -u)
-            cd ~/projects/beatpin
-            git pull --ff-only
-            .venv/bin/pip install -q .
-            systemctl --user restart beatpin
+          script: sudo -n /usr/local/sbin/app-deploy beatpin
